@@ -1,0 +1,9 @@
+{
+    "pacman-hello": {
+        "Name": "Pacman Hello",
+        "Version": "1.0.0",
+        "Description": "Example plugin demonstrating the PacmanNTQQ main, preload and renderer APIs.",
+        "Author": "PacmanNTQQ",
+        "RepoLink": "./examples/plugins/hello"
+    }
+}

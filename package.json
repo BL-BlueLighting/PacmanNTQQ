@@ -1,0 +1,56 @@
+{
+  "name": "pacmanntqq",
+  "version": "0.1.0",
+  "description": "A pacman-style plugin manager and isolated runtime for QQNT on Linux",
+  "keywords": [
+    "qqnt",
+    "qq",
+    "linux",
+    "plugin-loader",
+    "pacman",
+    "pacntqq"
+  ],
+  "license": "MIT",
+  "author": "PacmanNTQQ contributors",
+  "bin": {
+    "pacntqq": "bin/pacntqq.js"
+  },
+  "main": "dist/pacntqq.cjs",
+  "types": "types/pacmanntqq.d.ts",
+  "files": [
+    "bin",
+    "dist",
+    "native",
+    "types",
+    "docs",
+    "plugins.json",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "linux"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "npm run build && vitest run tests/integration",
+    "dev": "tsx src/cli/index.ts"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^24.10.1",
+    "commander": "^14.0.2",
+    "esbuild": "^0.27.1",
+    "jsdom": "^31.0.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.15"
+  }
+}
