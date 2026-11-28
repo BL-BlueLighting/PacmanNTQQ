@@ -110,7 +110,7 @@ https://raw.githubusercontent.com/BL-BlueLighting/PacmanNTQQ/main/plugins.json
 {
     "onebotv11": {
         "Name": "OneBot v11",
-        "Version": "1.0.1",
+        "Version": "1.0.2",
         "Description": "Expose QQNT to bot frameworks through OneBot v11 HTTP and WebSocket transports.",
         "Author": "PacmanNTQQ",
         "RepoLink": "https://github.com/BL-BlueLighting/PacmanNTQQ.git",

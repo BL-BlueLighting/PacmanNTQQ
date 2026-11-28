@@ -1,7 +1,7 @@
 {
   "name": "pacmanntqq-plugin-onebotv11",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "OneBot v11 transport/API plugin for PacmanNTQQ",
   "type": "module",
   "scripts": {

@@ -32,6 +32,15 @@ interface LoginResult {
   [key: string]: unknown;
 }
 
+function looksLikeSession(value: unknown): value is QQSession {
+  if (!value || (typeof value !== "object" && typeof value !== "function")) return false;
+  const candidate = value as Record<string, unknown>;
+  return typeof candidate.getMsgService === "function"
+    || typeof candidate.getGroupService === "function"
+    || typeof candidate.getUixConvertService === "function"
+    || (typeof candidate.init === "function" && typeof candidate.startNT === "function");
+}
+
 export class QQSessionCapture {
   #logger: Logger;
   #callbacks: CaptureCallbacks;
@@ -47,7 +56,9 @@ export class QQSessionCapture {
   #message = "等待 QQ wrapper.node 加载";
   #started = false;
   #startTimer: NodeJS.Timeout | null = null;
+  #sessionWaitTimer: NodeJS.Timeout | null = null;
   #disposed = false;
+  #sessionProxies = new WeakMap<object, QQSession>();
 
   constructor(logger: Logger, callbacks: CaptureCallbacks) {
     this.#logger = logger;
@@ -101,6 +112,8 @@ export class QQSessionCapture {
     this.#disposed = true;
     if (this.#startTimer) clearTimeout(this.#startTimer);
     this.#startTimer = null;
+    if (this.#sessionWaitTimer) clearTimeout(this.#sessionWaitTimer);
+    this.#sessionWaitTimer = null;
     if (this.#loginService && this.#loginListenerId !== null) {
       try {
         this.#loginService.removeKernelLoginListener?.(this.#loginListenerId);
@@ -123,63 +136,182 @@ export class QQSessionCapture {
       this.#logger.warn("[onebot] NodeIKernelLoginService.get() unavailable");
     }
 
-    const sessionFactory = wrapper.NodeIQQNTWrapperSession;
-    if (!sessionFactory?.create) {
-      throw new Error("wrapper 缺少 NodeIQQNTWrapperSession.create");
-    }
-    const originalCreate = sessionFactory.create.bind(sessionFactory);
-    const capture = this;
-    const sessionProxy = new Proxy(sessionFactory, {
-      get(target, property, receiver) {
-        if (property === "create") {
-          return (...args: unknown[]) => {
-            const session = originalCreate(...args);
-            capture.#captureSession(session);
-            return capture.#wrapSessionForQQ(session);
-          };
-        }
-        const value = Reflect.get(target, property, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
+    const raw = wrapper as unknown as Record<string, unknown>;
+    const sessionService = raw.NodeIQQNTWrapperSession;
+    const startupService = raw.NodeIQQNTStartupSessionWrapper;
+    this.#describeService("NodeIQQNTWrapperSession", sessionService);
+    this.#describeService("NodeIQQNTStartupSessionWrapper", startupService);
+
+    // QQ versions differ here. Older builds expose NodeIQQNTWrapperSession.create();
+    // newer builds create/reuse the session through getNTWrapperSession,
+    // StartupSessionWrapper or an engine. Never call a factory ourselves: proxy
+    // the services and capture whatever QQ asks them to create.
+    const sessionProxy = this.#proxyService(sessionService);
+    const startupProxy = this.#proxyService(startupService);
     const loginProxy = wrapper.NodeIKernelLoginService
-      ? new Proxy(wrapper.NodeIKernelLoginService, {
-        get(target, property, receiver) {
-          if (property === "get" && capture.#loginService) return () => capture.#loginService;
-          const value = Reflect.get(target, property, receiver);
-          return typeof value === "function" ? value.bind(target) : value;
-        },
-      })
+      ? this.#proxyService(wrapper.NodeIKernelLoginService, new Map<PropertyKey, unknown>([
+        ["get", () => this.#loginService],
+      ]))
       : wrapper.NodeIKernelLoginService;
 
-    this.#pendingReplacement = { wrapper, sessionProxy, loginProxy };
+    this.#pendingReplacement = { wrapper, sessionProxy, startupProxy, loginProxy };
+    this.#sessionWaitTimer = setTimeout(() => {
+      if (!this.#session) {
+        this.#logger.warn("[onebot] QQ wrapper loaded but no session was captured yet; OneBot stays in waiting-login state");
+      }
+    }, 15_000);
+    this.#sessionWaitTimer.unref?.();
     this.#update("waiting-login", "wrapper 已加载，等待聊天界面登录 QQ");
+  }
+
+  #describeService(name: string, service: unknown): void {
+    if (!service) {
+      this.#logger.warn(`[onebot] wrapper 未导出 ${name}`);
+      return;
+    }
+    try {
+      const keys = Object.getOwnPropertyNames(service as object);
+      this.#logger.info(`[onebot] ${name} members: ${keys.slice(0, 40).join(", ")}`);
+    } catch {
+      // Diagnostics are optional.
+    }
+  }
+
+  #proxyService(
+    service: unknown,
+    overrides: Map<PropertyKey, unknown> = new Map(),
+  ): unknown {
+    if (!service) return service;
+    const capture = this;
+    const serviceObject = service as object;
+    const methods = new Map<PropertyKey, (...args: unknown[]) => unknown>();
+    const callable = typeof service === "function";
+    // Use a facade so exposing native non-configurable properties through a
+    // Proxy cannot violate JS proxy invariants.
+    const facade: object = callable ? function () {} : {};
+    let proxy: unknown;
+    const handler: ProxyHandler<object> = {
+      get(_target, property) {
+        if (overrides.has(property)) return overrides.get(property);
+        const value = Reflect.get(serviceObject, property, serviceObject);
+        if (typeof value !== "function" || property === "constructor") return value;
+        if (!methods.has(property)) {
+          methods.set(property, (...args: unknown[]) => {
+            const result = Reflect.apply(value, serviceObject, args);
+            return capture.#captureServiceResult(result);
+          });
+        }
+        return methods.get(property);
+      },
+      has(_target, property) {
+        return Reflect.has(serviceObject, property);
+      },
+      ownKeys() {
+        return Reflect.ownKeys(serviceObject);
+      },
+      getOwnPropertyDescriptor(_target, property) {
+        const descriptor = Reflect.getOwnPropertyDescriptor(serviceObject, property);
+        return descriptor ? { ...descriptor, configurable: true } : undefined;
+      },
+      getPrototypeOf() {
+        return Reflect.getPrototypeOf(serviceObject);
+      },
+      set(_target, property, value) {
+        return Reflect.set(serviceObject, property, value, serviceObject);
+      },
+    };
+    if (callable) {
+      handler.construct = (_target, args, newTarget) => {
+        const instance = Reflect.construct(service as Function, args, newTarget === proxy ? (service as Function) : newTarget as Function);
+        return capture.#captureServiceResult(instance) as object;
+      };
+      handler.apply = (_target, thisArg, args) => {
+        const result = Reflect.apply(service as Function, thisArg, args);
+        return capture.#captureServiceResult(result);
+      };
+    }
+    proxy = new Proxy(facade, handler);
+    return proxy;
+  }
+
+  #captureServiceResult(result: unknown): unknown {
+    if (looksLikeSession(result)) return this.#captureSession(result);
+    if (result && typeof (result as { then?: unknown }).then === "function") {
+      try {
+        void (result as Promise<unknown>).then((value) => {
+          if (looksLikeSession(value)) this.#captureSession(value);
+        }).catch(() => {});
+      } catch {
+        // Ignore non-native thenables.
+      }
+    }
+    return result;
+  }
+
+  #captureSession(session: QQSession): QQSession {
+    if (!looksLikeSession(session)) return session;
+    if (!this.#session) {
+      this.#session = session;
+      this.#logger.info("[onebot] captured QQ wrapper session");
+      this.#maybeStart();
+    }
+    const cached = this.#sessionProxies.get(session as object);
+    if (cached) return cached;
+    const proxy = this.#wrapSessionForQQ(session);
+    this.#sessionProxies.set(session as object, proxy);
+    return proxy;
   }
 
   #pendingReplacement: {
     wrapper: WrapperNodeApi;
     sessionProxy: unknown;
+    startupProxy: unknown;
     loginProxy: unknown;
   } | null = null;
 
   /** Called by the dlopen hook after wrapper parsing, to replace module.exports. */
   replacementExports(): unknown {
     if (!this.#pendingReplacement) return undefined;
-    const { wrapper, sessionProxy, loginProxy } = this.#pendingReplacement;
-    return new Proxy(wrapper, {
-      get(target, property, receiver) {
-        if (property === "NodeIQQNTWrapperSession") return sessionProxy;
-        if (property === "NodeIKernelLoginService") return loginProxy;
-        return Reflect.get(target, property, receiver);
+    const { wrapper, sessionProxy, startupProxy, loginProxy } = this.#pendingReplacement;
+    const overrides = new Map<PropertyKey, unknown>();
+    if (sessionProxy) overrides.set("NodeIQQNTWrapperSession", sessionProxy);
+    if (startupProxy) overrides.set("NodeIQQNTStartupSessionWrapper", startupProxy);
+    if (loginProxy) overrides.set("NodeIKernelLoginService", loginProxy);
+    const wrapperObject = wrapper as unknown as object;
+    // Use a facade for the same reason as service proxies: wrapper.node is a
+    // native object and its properties may be non-configurable.
+    const facade: any = typeof wrapper === "function" ? function () {} : {};
+    return new Proxy(facade, {
+      get(_target, property) {
+        if (overrides.has(property)) return overrides.get(property);
+        const value = Reflect.get(wrapperObject, property, wrapperObject);
+        return typeof value === "function" && property !== "constructor" ? value.bind(wrapperObject) : value;
+      },
+      has(_target, property) {
+        return overrides.has(property) || Reflect.has(wrapperObject, property);
+      },
+      ownKeys() {
+        return [...new Set([...Reflect.ownKeys(wrapperObject), ...overrides.keys()])]
+          .filter((key): key is string | symbol => typeof key === "string" || typeof key === "symbol");
+      },
+      getOwnPropertyDescriptor(_target, property) {
+        if (overrides.has(property)) {
+          return { value: overrides.get(property), writable: true, enumerable: true, configurable: true };
+        }
+        const descriptor = Reflect.getOwnPropertyDescriptor(wrapperObject, property);
+        return descriptor ? { ...descriptor, configurable: true } : undefined;
+      },
+      getPrototypeOf() {
+        return Reflect.getPrototypeOf(wrapperObject);
+      },
+      set(_target, property, value) {
+        if (overrides.has(property)) {
+          overrides.set(property, value);
+          return true;
+        }
+        return Reflect.set(wrapperObject, property, value, wrapperObject);
       },
     });
-  }
-
-  #captureSession(session: QQSession): void {
-    if (this.#session) return;
-    this.#session = session;
-    this.#logger.info("[onebot] captured QQ wrapper session");
-    this.#maybeStart();
   }
 
   #wrapSessionForQQ(session: QQSession): QQSession {
