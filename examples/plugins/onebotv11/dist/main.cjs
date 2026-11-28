@@ -4737,7 +4737,7 @@ var QQAdapter = class {
 function looksLikeSession(value) {
   if (!value || typeof value !== "object" && typeof value !== "function") return false;
   const candidate = value;
-  return typeof candidate.getMsgService === "function" || typeof candidate.getGroupService === "function" || typeof candidate.getUixConvertService === "function" || typeof candidate.init === "function" && typeof candidate.startNT === "function";
+  return typeof candidate.getMsgService === "function" || typeof candidate.getGroupService === "function" || typeof candidate.getUixConvertService === "function";
 }
 var QQSessionCapture = class {
   #logger;
@@ -4745,18 +4745,18 @@ var QQSessionCapture = class {
   #originalDlopen = null;
   #installed = false;
   #captured = false;
+  #wrapper = null;
+  #wrapperPath = null;
   #loginService = null;
   #loginListenerId = null;
   #session = null;
-  #wrapperPath = null;
   #self = null;
   #phase = "waiting-wrapper";
   #message = "\u7B49\u5F85 QQ wrapper.node \u52A0\u8F7D";
   #started = false;
-  #startTimer = null;
-  #sessionWaitTimer = null;
+  #acquireTimer = null;
+  #acquireAttempts = 0;
   #disposed = false;
-  #sessionProxies = /* @__PURE__ */ new WeakMap();
   constructor(logger, callbacks) {
     this.#logger = logger;
     this.#callbacks = callbacks;
@@ -4788,11 +4788,9 @@ var QQSessionCapture = class {
         capture.#logger.info(`[onebot] captured QQ wrapper: ${filename}`);
         try {
           capture.#installWrapper(module2.exports);
-          const replacement = capture.replacementExports();
-          if (replacement) module2.exports = replacement;
         } catch (error) {
+          capture.#logger.error("[onebot] wrapper inspection failed", error);
           capture.#update("error", `\u521D\u59CB\u5316 wrapper \u5931\u8D25: ${error instanceof Error ? error.message : String(error)}`);
-          capture.#logger.error("[onebot] wrapper initialization failed", error);
         }
       }
       return result;
@@ -4801,10 +4799,8 @@ var QQSessionCapture = class {
   }
   stop() {
     this.#disposed = true;
-    if (this.#startTimer) clearTimeout(this.#startTimer);
-    this.#startTimer = null;
-    if (this.#sessionWaitTimer) clearTimeout(this.#sessionWaitTimer);
-    this.#sessionWaitTimer = null;
+    if (this.#acquireTimer) clearTimeout(this.#acquireTimer);
+    this.#acquireTimer = null;
     if (this.#loginService && this.#loginListenerId !== null) {
       try {
         this.#loginService.removeKernelLoginListener?.(this.#loginListenerId);
@@ -4817,6 +4813,11 @@ var QQSessionCapture = class {
     this.#update("stopped", "\u5DF2\u505C\u6B62");
   }
   #installWrapper(wrapper) {
+    this.#wrapper = wrapper;
+    const raw = wrapper;
+    this.#logger.info(`[onebot] wrapper exports: ${Object.getOwnPropertyNames(raw).slice(0, 40).join(", ")}`);
+    this.#describeService("NodeIQQNTWrapperSession", raw.NodeIQQNTWrapperSession);
+    this.#describeService("NodeIQQNTStartupSessionWrapper", raw.NodeIQQNTStartupSessionWrapper);
     const loginService = wrapper.NodeIKernelLoginService?.get?.();
     if (loginService) {
       this.#loginService = loginService;
@@ -4824,23 +4825,6 @@ var QQSessionCapture = class {
     } else {
       this.#logger.warn("[onebot] NodeIKernelLoginService.get() unavailable");
     }
-    const raw = wrapper;
-    const sessionService = raw.NodeIQQNTWrapperSession;
-    const startupService = raw.NodeIQQNTStartupSessionWrapper;
-    this.#describeService("NodeIQQNTWrapperSession", sessionService);
-    this.#describeService("NodeIQQNTStartupSessionWrapper", startupService);
-    const sessionProxy = this.#proxyService(sessionService);
-    const startupProxy = this.#proxyService(startupService);
-    const loginProxy = wrapper.NodeIKernelLoginService ? this.#proxyService(wrapper.NodeIKernelLoginService, /* @__PURE__ */ new Map([
-      ["get", () => this.#loginService]
-    ])) : wrapper.NodeIKernelLoginService;
-    this.#pendingReplacement = { wrapper, sessionProxy, startupProxy, loginProxy };
-    this.#sessionWaitTimer = setTimeout(() => {
-      if (!this.#session) {
-        this.#logger.warn("[onebot] QQ wrapper loaded but no session was captured yet; OneBot stays in waiting-login state");
-      }
-    }, 15e3);
-    this.#sessionWaitTimer.unref?.();
     this.#update("waiting-login", "wrapper \u5DF2\u52A0\u8F7D\uFF0C\u7B49\u5F85\u804A\u5929\u754C\u9762\u767B\u5F55 QQ");
   }
   #describeService(name, service) {
@@ -4849,183 +4833,9 @@ var QQSessionCapture = class {
       return;
     }
     try {
-      const keys = Object.getOwnPropertyNames(service);
-      this.#logger.info(`[onebot] ${name} members: ${keys.slice(0, 40).join(", ")}`);
+      this.#logger.info(`[onebot] ${name} members: ${Object.getOwnPropertyNames(service).slice(0, 40).join(", ")}`);
     } catch {
     }
-  }
-  #proxyService(service, overrides = /* @__PURE__ */ new Map()) {
-    if (!service) return service;
-    const capture = this;
-    const serviceObject = service;
-    const methods = /* @__PURE__ */ new Map();
-    const callable = typeof service === "function";
-    const facade = callable ? function() {
-    } : {};
-    let proxy;
-    const handler = {
-      get(_target, property) {
-        if (overrides.has(property)) return overrides.get(property);
-        const value = Reflect.get(serviceObject, property, serviceObject);
-        if (typeof value !== "function" || property === "constructor") return value;
-        if (!methods.has(property)) {
-          methods.set(property, (...args) => {
-            const result = Reflect.apply(value, serviceObject, args);
-            return capture.#captureServiceResult(result);
-          });
-        }
-        return methods.get(property);
-      },
-      has(_target, property) {
-        return Reflect.has(serviceObject, property);
-      },
-      ownKeys() {
-        return Reflect.ownKeys(serviceObject);
-      },
-      getOwnPropertyDescriptor(_target, property) {
-        const descriptor = Reflect.getOwnPropertyDescriptor(serviceObject, property);
-        return descriptor ? { ...descriptor, configurable: true } : void 0;
-      },
-      getPrototypeOf() {
-        return Reflect.getPrototypeOf(serviceObject);
-      },
-      set(_target, property, value) {
-        return Reflect.set(serviceObject, property, value, serviceObject);
-      }
-    };
-    if (callable) {
-      handler.construct = (_target, args, newTarget) => {
-        const instance = Reflect.construct(service, args, newTarget === proxy ? service : newTarget);
-        return capture.#captureServiceResult(instance);
-      };
-      handler.apply = (_target, thisArg, args) => {
-        const result = Reflect.apply(service, thisArg, args);
-        return capture.#captureServiceResult(result);
-      };
-    }
-    proxy = new Proxy(facade, handler);
-    return proxy;
-  }
-  #captureServiceResult(result) {
-    if (looksLikeSession(result)) return this.#captureSession(result);
-    if (result && typeof result.then === "function") {
-      try {
-        void result.then((value) => {
-          if (looksLikeSession(value)) this.#captureSession(value);
-        }).catch(() => {
-        });
-      } catch {
-      }
-    }
-    return result;
-  }
-  #captureSession(session) {
-    if (!looksLikeSession(session)) return session;
-    if (!this.#session) {
-      this.#session = session;
-      this.#logger.info("[onebot] captured QQ wrapper session");
-      this.#maybeStart();
-    }
-    const cached = this.#sessionProxies.get(session);
-    if (cached) return cached;
-    const proxy = this.#wrapSessionForQQ(session);
-    this.#sessionProxies.set(session, proxy);
-    return proxy;
-  }
-  #pendingReplacement = null;
-  /** Called by the dlopen hook after wrapper parsing, to replace module.exports. */
-  replacementExports() {
-    if (!this.#pendingReplacement) return void 0;
-    const { wrapper, sessionProxy, startupProxy, loginProxy } = this.#pendingReplacement;
-    const overrides = /* @__PURE__ */ new Map();
-    if (sessionProxy) overrides.set("NodeIQQNTWrapperSession", sessionProxy);
-    if (startupProxy) overrides.set("NodeIQQNTStartupSessionWrapper", startupProxy);
-    if (loginProxy) overrides.set("NodeIKernelLoginService", loginProxy);
-    const wrapperObject = wrapper;
-    const facade = typeof wrapper === "function" ? function() {
-    } : {};
-    return new Proxy(facade, {
-      get(_target, property) {
-        if (overrides.has(property)) return overrides.get(property);
-        const value = Reflect.get(wrapperObject, property, wrapperObject);
-        return typeof value === "function" && property !== "constructor" ? value.bind(wrapperObject) : value;
-      },
-      has(_target, property) {
-        return overrides.has(property) || Reflect.has(wrapperObject, property);
-      },
-      ownKeys() {
-        return [.../* @__PURE__ */ new Set([...Reflect.ownKeys(wrapperObject), ...overrides.keys()])].filter((key) => typeof key === "string" || typeof key === "symbol");
-      },
-      getOwnPropertyDescriptor(_target, property) {
-        if (overrides.has(property)) {
-          return { value: overrides.get(property), writable: true, enumerable: true, configurable: true };
-        }
-        const descriptor = Reflect.getOwnPropertyDescriptor(wrapperObject, property);
-        return descriptor ? { ...descriptor, configurable: true } : void 0;
-      },
-      getPrototypeOf() {
-        return Reflect.getPrototypeOf(wrapperObject);
-      },
-      set(_target, property, value) {
-        if (overrides.has(property)) {
-          overrides.set(property, value);
-          return true;
-        }
-        return Reflect.set(wrapperObject, property, value, wrapperObject);
-      }
-    });
-  }
-  #wrapSessionForQQ(session) {
-    const capture = this;
-    return new Proxy(session, {
-      get(target, property, receiver) {
-        if (property === "init") {
-          return (...args) => {
-            const config = args[0] && typeof args[0] === "object" ? args[0] : {};
-            capture.#captureSelfFromConfig(config);
-            capture.#instrumentSessionListener(args[3]);
-            const method = Reflect.get(target, property, receiver);
-            return typeof method === "function" ? Reflect.apply(method, target, args) : void 0;
-          };
-        }
-        if (property === "startNT") {
-          return (...args) => {
-            const method = Reflect.get(target, property, receiver);
-            const result = typeof method === "function" ? Reflect.apply(method, target, args) : void 0;
-            capture.#scheduleFallbackStart();
-            return result;
-          };
-        }
-        const value = Reflect.get(target, property, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      }
-    });
-  }
-  #instrumentSessionListener(listener) {
-    if (!listener || typeof listener !== "object") return;
-    const target = listener;
-    for (const method of ["onSessionInitComplete", "onNTSessionCreate", "onOpentelemetryInit"]) {
-      const original = target[method];
-      if (typeof original === "function") {
-        try {
-          target[method] = (...args) => {
-            try {
-              original.apply(listener, args);
-            } finally {
-              this.#scheduleFallbackStart();
-            }
-          };
-        } catch {
-        }
-      }
-    }
-  }
-  #captureSelfFromConfig(config) {
-    const uin = String(config.selfUin ?? config.uin ?? "");
-    const uid = String(config.selfUid ?? config.uid ?? "");
-    if (!uin || this.#self) return;
-    this.#self = { uin, uid, nick: "" };
-    this.#update("waiting-login", "\u5DF2\u83B7\u53D6\u8D26\u53F7\uFF0C\u7B49\u5F85\u767B\u5F55\u5B8C\u6210");
   }
   #attachLoginListener(service) {
     const capture = this;
@@ -5033,23 +4843,29 @@ var QQSessionCapture = class {
       onQRCodeLoginSucceed(result) {
         const uin = String(result?.uin ?? "");
         const uid = String(result?.uid ?? "");
+        capture.#logger.info(`[onebot] QQ login succeeded: ${uin || "unknown"}`);
         if (uin) capture.#setSelf({ uin, uid, nick: String(result.nickName ?? "") });
-        capture.#scheduleFallbackStart(1e3);
+        capture.#scheduleAcquire(800);
       },
       onUserLoggedIn(userid) {
-        if (userid && !capture.#self?.uin) {
-          capture.#setSelf({ uin: String(userid), uid: "", nick: "" });
+        capture.#logger.info(`[onebot] QQ already logged in: ${userid || "unknown"}`);
+        if (userid) {
+          capture.#setSelf({
+            uin: String(userid),
+            uid: capture.#self?.uid ?? "",
+            nick: capture.#self?.nick ?? ""
+          });
         }
-        capture.#scheduleFallbackStart(1e3);
+        capture.#scheduleAcquire(800);
       },
       onLoginConnected() {
         capture.#logger.debug("[onebot] login service connected");
       },
       onLoginDisConnected() {
-        capture.#backOnline(false, "QQ \u767B\u5F55\u670D\u52A1\u5DF2\u65AD\u5F00");
+        capture.#backOffline("QQ \u767B\u5F55\u670D\u52A1\u5DF2\u65AD\u5F00");
       },
       onLogoutSucceed() {
-        capture.#backOnline(false, "QQ \u5DF2\u9000\u51FA\u767B\u5F55");
+        capture.#backOffline("QQ \u5DF2\u9000\u51FA\u767B\u5F55");
       },
       onQRCodeSessionFailed(errType, errCode) {
         capture.#logger.warn(`[onebot] QQ \u767B\u5F55\u5931\u8D25 (${errType}/${errCode})`);
@@ -5072,42 +4888,72 @@ var QQSessionCapture = class {
       uid: self.uid || this.#self?.uid || "",
       nick: self.nick || this.#self?.nick || ""
     };
-    this.#update("starting", "\u5DF2\u767B\u5F55\uFF0C\u6B63\u5728\u542F\u52A8 OneBot");
-    this.#scheduleFallbackStart(600);
+    this.#update("starting", "\u5DF2\u767B\u5F55\uFF0C\u6B63\u5728\u8FDE\u63A5 QQ \u4F1A\u8BDD");
+    this.#scheduleAcquire(800);
   }
-  #scheduleFallbackStart(delay = 2500) {
+  #scheduleAcquire(delay = 1e3) {
     if (this.#disposed || this.#started) return;
-    if (this.#startTimer) clearTimeout(this.#startTimer);
-    this.#startTimer = setTimeout(() => {
-      this.#startTimer = null;
-      this.#maybeStart();
+    if (this.#acquireTimer) clearTimeout(this.#acquireTimer);
+    this.#acquireTimer = setTimeout(() => {
+      this.#acquireTimer = null;
+      void this.#acquireSession();
     }, delay);
-    this.#startTimer.unref?.();
+    this.#acquireTimer.unref?.();
   }
-  #maybeStart() {
+  async #acquireSession() {
     if (this.#disposed || this.#started) return;
-    if (!this.#session || !this.#self?.uin) return;
+    if (!this.#wrapper || !this.#self?.uin) return;
+    const raw = this.#wrapper;
+    const service = raw.NodeIQQNTWrapperSession;
+    let session;
+    try {
+      const getter = service?.getNTWrapperSession;
+      if (typeof getter === "function") {
+        const candidate = getter.call(service, "nt_1");
+        const resolved = candidate && typeof candidate.then === "function" ? await candidate : candidate;
+        if (looksLikeSession(resolved)) session = resolved;
+      }
+    } catch (error) {
+      this.#logger.warn("[onebot] unable to acquire QQ wrapper session", error);
+    }
+    if (session) {
+      this.#session = session;
+      this.#logger.info("[onebot] acquired QQ wrapper session");
+      this.#start();
+      return;
+    }
+    this.#acquireAttempts += 1;
+    if (this.#acquireAttempts % 5 === 0) {
+      this.#logger.warn(
+        `[onebot] waiting for QQ wrapper session (attempt ${this.#acquireAttempts}); if this persists, QQ's current wrapper may use another session API`
+      );
+    }
+    if (this.#acquireAttempts < 60) this.#scheduleAcquire(1e3);
+    else this.#update("error", "\u65E0\u6CD5\u83B7\u53D6 QQ wrapper \u4F1A\u8BDD");
+  }
+  #start() {
+    if (this.#disposed || this.#started || !this.#session || !this.#self?.uin) return;
     this.#started = true;
     this.#update("starting", "\u6B63\u5728\u8FDE\u63A5 QQ \u6D88\u606F\u670D\u52A1");
     void Promise.resolve(this.#callbacks.onSession(this.#session, this.#self)).then(() => this.#update("ready", "OneBot \u5DF2\u5C31\u7EEA")).catch((error) => {
       this.#started = false;
       this.#logger.error("[onebot] session callback failed", error);
       this.#update("error", error instanceof Error ? error.message : String(error));
+      this.#scheduleAcquire(3e3);
     });
   }
-  #backOnline(online, reason) {
-    if (!online) {
-      this.#logger.warn(`[onebot] QQ offline: ${reason}`);
-      this.#update("offline", reason);
-      try {
-        this.#callbacks.onOffline(reason);
-      } catch (error) {
-        this.#logger.warn("[onebot] offline callback failed", error);
-      }
-      this.#started = false;
-      this.#self = null;
-      this.#scheduleFallbackStart(5e3);
+  #backOffline(reason) {
+    this.#logger.warn(`[onebot] QQ offline: ${reason}`);
+    this.#update("offline", reason);
+    try {
+      this.#callbacks.onOffline(reason);
+    } catch (error) {
+      this.#logger.warn("[onebot] offline callback failed", error);
     }
+    this.#started = false;
+    this.#session = null;
+    this.#self = null;
+    this.#acquireAttempts = 0;
   }
   #update(phase, message) {
     this.#phase = phase;
