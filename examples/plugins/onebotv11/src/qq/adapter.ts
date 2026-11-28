@@ -1,13 +1,19 @@
+import fs from "node:fs";
 import type { Logger } from "../types.js";
 import { encodeCQ, type Segment } from "../onebot/cq.js";
 import { MessageIdStore, type PeerLike, type RawMessageLike } from "../onebot/message-id.js";
 import type { OneBotEvent } from "../onebot/types.js";
+import { toJsonSafe, reviveJson } from "../onebot/json-safe.js";
+import { buildFileElement, buildImageElement, buildMarketFaceElement } from "./media.js";
 import {
   AtType,
   ChatType,
   ElementType,
   SendStatus,
+  type BuddyReq,
   type GeneralCallResult,
+  type GroupNotify,
+  type QQBuddyService,
   type QQGroup,
   type QQGroupMember,
   type QQGroupService,
@@ -20,6 +26,8 @@ import {
 interface AdapterOptions {
   reportSelfMessage: boolean;
   messageFormat: "array" | "string";
+  emitRawEvents: boolean;
+  tempDir: string;
   onEvent(event: OneBotEvent): void;
   onOffline(reason: string): void;
 }
@@ -57,6 +65,12 @@ function numberId(value: string | number | undefined | null): number {
   return Number.isFinite(result) && result > 0 ? result : 0;
 }
 
+function secondsOf(value: string | number | undefined): number {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return Math.floor(Date.now() / 1000);
+  return number > 1e12 ? Math.floor(number / 1000) : Math.floor(number);
+}
+
 function roleName(role: number | undefined): "owner" | "admin" | "member" | undefined {
   if (role === 4) return "owner";
   if (role === 3) return "admin";
@@ -72,29 +86,44 @@ export class QQAdapter {
   readonly #pending = new Map<string, PendingSend>();
   readonly #seen = new Set<string>();
   readonly #memberCache = new Map<string, Map<string, QQGroupMember>>();
+  readonly #buddyRequests = new Map<string, BuddyReq>();
+  readonly #groupNotifies = new Map<string, GroupNotify>();
+  readonly #seenNotices = new Set<string>();
   #self: SelfInfo;
   #listenerId: number | string | null = null;
+  #buddyListenerId: number | null = null;
+  #groupListenerId: number | null = null;
   #started = false;
   #stopped = false;
   #msgService: QQMessageService | null = null;
+  #buddyService: QQBuddyService | null = null;
+  #groupService: QQGroupService | null = null;
 
   constructor(session: QQSession, self: SelfInfo, logger: Logger, options: AdapterOptions) {
     this.#session = session;
     this.#self = self;
     this.#log = logger;
     this.#options = options;
+    fs.mkdirSync(options.tempDir, { recursive: true, mode: 0o700 });
   }
 
   get self(): SelfInfo {
     return this.#self;
   }
 
-  setRuntimeOptions(options: { reportSelfMessage?: boolean; messageFormat?: "array" | "string" }): void {
+  setRuntimeOptions(options: {
+    reportSelfMessage?: boolean;
+    messageFormat?: "array" | "string";
+    emitRawEvents?: boolean;
+  }): void {
     if (typeof options.reportSelfMessage === "boolean") {
       this.#options.reportSelfMessage = options.reportSelfMessage;
     }
     if (options.messageFormat === "array" || options.messageFormat === "string") {
       this.#options.messageFormat = options.messageFormat;
+    }
+    if (typeof options.emitRawEvents === "boolean") {
+      this.#options.emitRawEvents = options.emitRawEvents;
     }
   }
 
@@ -124,6 +153,8 @@ export class QQAdapter {
     };
     this.#listenerId = msgService.addKernelMsgListener(listener);
     this.#log.info("[onebot] QQ message listener attached");
+    this.#attachBuddyListener();
+    this.#attachGroupListener();
     await this.#resolveNickname();
   }
 
@@ -142,7 +173,15 @@ export class QQAdapter {
         this.#log.debug("[onebot] remove message listener failed", error);
       }
     }
+    if (this.#buddyService && this.#buddyListenerId !== null) {
+      try { this.#buddyService.removeKernelBuddyListener?.(this.#buddyListenerId); } catch { /* ignore */ }
+    }
+    if (this.#groupService && this.#groupListenerId !== null) {
+      try { this.#groupService.removeKernelGroupListener?.(this.#groupListenerId); } catch { /* ignore */ }
+    }
     this.#listenerId = null;
+    this.#buddyListenerId = null;
+    this.#groupListenerId = null;
   }
 
   async resolveUinByUid(uid: string): Promise<string> {
@@ -202,36 +241,160 @@ export class QQAdapter {
   }
 
   async sendMessage(peer: PeerLike, segments: Segment[]): Promise<{ message_id: number }> {
-    const msgService = this.#msgService ?? this.#session.getMsgService?.();
-    if (!msgService) throw new Error("QQ 消息服务尚未就绪");
     const elements = await this.#buildElements(peer, segments);
     if (!elements.length) throw new Error("消息为空");
-    const chatType = peer.chatType;
-    const time = String(this.#session.getMSFService?.()?.getServerTime?.() ?? Math.floor(Date.now() / 1000));
-    const tag = msgService.generateMsgUniqueId?.(chatType, time) ?? `pnt-${Date.now()}-${Math.random()}`;
-    const sendPeer = { ...peer, guildId: tag };
-    const pending = new Promise<RawMessage | null>((resolve) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(tag);
-        resolve(null);
-      }, 8000);
-      timer.unref?.();
-      this.#pending.set(tag, { resolve, timer });
+    return this.#sendElements(peer, elements);
+  }
+
+  async sendRawMessage(peer: PeerLike, rawElements: unknown[]): Promise<{ message_id: number }> {
+    if (!Array.isArray(rawElements) || !rawElements.length) throw new Error("elements 不能为空");
+    const elements = rawElements.map((item) => reviveJson(item));
+    for (const element of elements) {
+      if (!element || typeof element !== "object" || typeof (element as Record<string, unknown>).elementType !== "number") {
+        throw new Error("每个原始 QQ 消息元素都必须包含数字 elementType");
+      }
+    }
+    return this.#sendElements(peer, elements);
+  }
+
+  async callQQService(serviceName: string, method: string, args: unknown[]): Promise<unknown> {
+    const aliases: Record<string, string> = {
+      uix: "getUixConvertService",
+      msf: "getMSFService",
+      richmedia: "getRichMediaService",
+      recent: "getRecentContactService",
+      recentcontact: "getRecentContactService",
+      file: "getFileAssistantService",
+      fileassistant: "getFileAssistantService",
+      online: "getOnlineStatusService",
+      onlinestatus: "getOnlineStatusService",
+      profilelike: "getProfileLikeService",
+      node: "getNodeMiscService",
+      nodemisc: "getNodeMiscService",
+    };
+    const normalized = serviceName.toLowerCase();
+    const getterName = aliases[normalized]
+      ?? (serviceName.startsWith("get") && serviceName.endsWith("Service")
+        ? serviceName
+        : `get${serviceName.charAt(0).toUpperCase()}${serviceName.slice(1)}Service`);
+    if (!/^get[A-Za-z0-9_]+Service$/.test(getterName)) throw new Error("无效的 QQ service 名称");
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(method) || method === "constructor" || method === "__proto__") {
+      throw new Error("无效的 QQ service 方法名");
+    }
+    const getter = (this.#session as Record<string, unknown>)[getterName];
+    if (typeof getter !== "function") throw new Error(`QQ service 不存在: ${getterName}`);
+    const service = (getter as () => unknown).call(this.#session);
+    if (!service || (typeof service !== "object" && typeof service !== "function")) {
+      throw new Error(`QQ service 未初始化: ${getterName}`);
+    }
+    const fn = (service as Record<string, unknown>)[method];
+    if (typeof fn !== "function") throw new Error(`${getterName}.${method} 不存在`);
+    const revivedArgs = reviveJson(args);
+    if (!Array.isArray(revivedArgs)) throw new Error("args 必须是数组");
+    const result = await Promise.resolve(
+      Reflect.apply(fn as (...input: unknown[]) => unknown, service, revivedArgs),
+    );
+    return toJsonSafe(result);
+  }
+
+  listQQServices(): Record<string, string[]> {
+    const output: Record<string, string[]> = {};
+    const getters = new Set<string>();
+    let sessionCursor: object | null = this.#session as unknown as object;
+    while (sessionCursor && sessionCursor !== Object.prototype) {
+      for (const name of Object.getOwnPropertyNames(sessionCursor)) {
+        if (/^get[A-Za-z0-9_]+Service$/.test(name)) getters.add(name);
+      }
+      sessionCursor = Object.getPrototypeOf(sessionCursor);
+    }
+    for (const key of getters) {
+      try {
+        const service = (this.#session as unknown as Record<string, unknown>)[key];
+        if (typeof service !== "function") continue;
+        const instance = (service as () => unknown).call(this.#session);
+        if (!instance) {
+          output[key] = [];
+          continue;
+        }
+        const methods = new Set<string>();
+        let cursor: object | null = instance as object;
+        while (cursor && cursor !== Object.prototype) {
+          for (const name of Object.getOwnPropertyNames(cursor)) {
+            if (name === "constructor") continue;
+            const value = (cursor as Record<string, unknown>)[name];
+            if (typeof value === "function") methods.add(name);
+          }
+          cursor = Object.getPrototypeOf(cursor);
+          if (methods.size > 500) break;
+        }
+        output[key] = [...methods].sort();
+      } catch {
+        output[key] = [];
+      }
+    }
+    return output;
+  }
+
+  async getGroupInfo(groupId: string): Promise<Record<string, unknown>> {
+    const groups = await this.getGroupList(true);
+    const group = groups.find((item) => Number(item.group_id) === Number(groupId));
+    if (!group) throw new Error("群不存在或不可见");
+    return group;
+  }
+
+  async setGroupAdmin(groupId: string, userId: string, enable: boolean): Promise<void> {
+    const service = this.#session.getGroupService?.();
+    if (!service?.modifyMemberRole) throw new Error("QQ 群管理员接口不可用");
+    const uid = await this.resolveUidByUin(userId);
+    await Promise.resolve(service.modifyMemberRole(groupId, uid, enable ? 3 : 2));
+  }
+
+  async leaveGroup(groupId: string, dismiss: boolean): Promise<void> {
+    const service = this.#session.getGroupService?.();
+    if (dismiss) {
+      if (!service?.destroyGroup) throw new Error("QQ 解散群接口不可用");
+      const result = await service.destroyGroup(groupId);
+      if (result?.result !== 0) throw new Error(result?.errMsg || "解散群失败");
+      return;
+    }
+    if (!service?.quitGroup) throw new Error("QQ 退群接口不可用");
+    const result = await service.quitGroup(groupId);
+    if (result?.result !== 0) throw new Error(result?.errMsg || "退群失败");
+  }
+
+  async requestFriend(flag: string, approve: boolean, remark?: string): Promise<void> {
+    const service = this.#buddyService ?? this.#session.getBuddyService?.();
+    if (!service?.approvalFriendRequest) throw new Error("QQ 好友请求接口不可用");
+    const request = this.#buddyRequests.get(flag)
+      ?? (await service.getBuddyReq?.().catch(() => null))?.buddyReqs?.find(
+        (item) => String(item.reqTime) === flag || item.friendUid === flag,
+      );
+    if (!request) throw new Error("好友请求不存在或已过期");
+    await service.approvalFriendRequest({
+      friendUid: request.friendUid,
+      reqTime: String(request.reqTime),
+      accept: approve,
     });
-    const result = await Promise.resolve(msgService.sendMsg("0", sendPeer, elements, new Map())) as GeneralCallResult;
-    if (result && typeof result.result === "number" && result.result !== 0) {
-      this.#cancelPending(tag);
-      throw new Error(result.errMsg || `发送失败 (${result.result})`);
-    }
-    const raw = await pending;
-    if (!raw || !raw.msgId) {
-      return { message_id: this.#syntheticId(peer) };
-    }
-    const shortId = this.#ids.register(peer, raw as RawMessageLike as unknown as RawMessageLike);
-    if (this.#options.reportSelfMessage) {
-      await this.#emitRaw(raw, peer, "message_sent");
-    }
-    return { message_id: shortId };
+    if (approve && remark) service.setBuddyRemark?.(request.friendUid, remark);
+    this.#buddyRequests.delete(flag);
+  }
+
+  async requestGroup(flag: string, approve: boolean, reason = " "): Promise<void> {
+    const service = this.#groupService ?? this.#session.getGroupService?.();
+    if (!service?.operateSysNotify) throw new Error("QQ 群请求接口不可用");
+    const notify = this.#groupNotifies.get(flag);
+    if (!notify) throw new Error("群请求不存在或已过期");
+    const result = await service.operateSysNotify(false, {
+      operateType: approve ? 1 : 2,
+      targetMsg: {
+        seq: notify.seq,
+        type: notify.type,
+        groupCode: notify.group.groupCode,
+        postscript: reason || " ",
+      },
+    });
+    if (result?.result !== 0) throw new Error(result?.errMsg || "处理群请求失败");
+    this.#groupNotifies.delete(flag);
   }
 
   async recall(shortId: number): Promise<void> {
@@ -429,6 +592,160 @@ export class QQAdapter {
     }
   }
 
+  #attachBuddyListener(): void {
+    const service = this.#session.getBuddyService?.();
+    if (!service?.addKernelBuddyListener) return;
+    this.#buddyService = service;
+    try {
+      this.#buddyListenerId = service.addKernelBuddyListener({
+        onBuddyReqChange: (notify: unknown) => {
+          void this.#handleBuddyRequests(notify).catch((error) => this.#log.warn("[onebot] buddy request event failed", error));
+        },
+      });
+    } catch (error) {
+      this.#log.warn("[onebot] unable to attach buddy listener", error);
+    }
+  }
+
+  #attachGroupListener(): void {
+    const service = this.#session.getGroupService?.();
+    if (!service?.addKernelGroupListener) return;
+    this.#groupService = service;
+    try {
+      this.#groupListenerId = service.addKernelGroupListener({
+        onGroupNotifiesUpdated: (_doubt: unknown, notifies: GroupNotify[]) => {
+          void this.#handleGroupNotifies(notifies).catch((error) => this.#log.warn("[onebot] group notify event failed", error));
+        },
+        onGroupSingleScreenNotifies: (_doubt: unknown, _seq: unknown, notifies: GroupNotify[]) => {
+          void this.#handleGroupNotifies(notifies).catch((error) => this.#log.warn("[onebot] group notify event failed", error));
+        },
+      });
+    } catch (error) {
+      this.#log.warn("[onebot] unable to attach group listener", error);
+    }
+  }
+
+  async #handleBuddyRequests(notify: unknown): Promise<void> {
+    if (!notify || typeof notify !== "object") return;
+    const record = notify as Record<string, unknown>;
+    const requests = Array.isArray(record.buddyReqs) ? record.buddyReqs as BuddyReq[] : [];
+    for (const request of requests) {
+      if (!request?.friendUid || request.isInitiator || request.isDecide) continue;
+      const flag = String(request.reqTime ?? request.friendUid);
+      if (this.#buddyRequests.has(flag)) continue;
+      this.#buddyRequests.set(flag, request);
+      const userId = numberId(await this.resolveUinByUid(request.friendUid));
+      if (!userId) continue;
+      this.#options.onEvent({
+        time: secondsOf(request.reqTime),
+        self_id: numberId(this.#self.uin),
+        post_type: "request",
+        request_type: "friend",
+        user_id: userId,
+        comment: String(request.extWords ?? ""),
+        flag,
+      });
+    }
+  }
+
+  async #handleGroupNotifies(notifies: GroupNotify[]): Promise<void> {
+    if (!Array.isArray(notifies)) return;
+    for (const notify of notifies) {
+      if (!notify || !notify.seq) continue;
+      const key = `${notify.seq}:${notify.type}:${notify.status}`;
+      if (this.#seenNotices.has(key)) continue;
+      this.#seenNotices.add(key);
+      if (this.#seenNotices.size > 5000) {
+        const first = this.#seenNotices.values().next().value as string | undefined;
+        if (first) this.#seenNotices.delete(first);
+      }
+      this.#groupNotifies.set(String(notify.seq), notify);
+      const groupId = numberId(notify.group?.groupCode);
+      const groupName = notify.group?.groupName ?? "";
+      const targetUin = numberId(await this.resolveUinByUid(notify.user1?.uid ?? ""));
+      const operatorUin = numberId(await this.resolveUinByUid(notify.user2?.uid ?? ""));
+      const time = secondsOf(notify.actionTime);
+      const base = {
+        time,
+        self_id: numberId(this.#self.uin),
+        post_type: "notice",
+        group_id: groupId,
+        user_id: targetUin,
+        operator_id: operatorUin,
+      };
+      if ((notify.type === 5 || notify.type === 7) && notify.status === 1) {
+        this.#options.onEvent({
+          time,
+          self_id: numberId(this.#self.uin),
+          post_type: "request",
+          request_type: "group",
+          sub_type: notify.type === 7 ? "add" : "invite",
+          group_id: groupId,
+          user_id: targetUin,
+          comment: String(notify.postscript ?? ""),
+          flag: String(notify.seq),
+        });
+        continue;
+      }
+      if (notify.type === 8 || notify.type === 12 || notify.type === 13) {
+        this.#options.onEvent({
+          ...base,
+          notice_type: "group_admin",
+          sub_type: notify.type === 8 ? "set" : "unset",
+        });
+      } else if (notify.type === 9 || notify.type === 10 || notify.type === 11) {
+        this.#options.onEvent({
+          ...base,
+          notice_type: "group_decrease",
+          sub_type: notify.type === 11 ? "leave" : "kick",
+        });
+      } else if (notify.type === 4 || notify.type === 6) {
+        this.#options.onEvent({
+          ...base,
+          notice_type: "group_increase",
+          sub_type: "approve",
+        });
+      } else if (this.#options.emitRawEvents) {
+        this.#options.onEvent({
+          time,
+          self_id: numberId(this.#self.uin),
+          post_type: "notice",
+          notice_type: "group_notify",
+          group_id: groupId,
+          group_name: groupName,
+          raw: toJsonSafe(notify),
+        });
+      }
+    }
+  }
+
+  async #sendElements(peer: PeerLike, elements: unknown[]): Promise<{ message_id: number }> {
+    const msgService = this.#msgService ?? this.#session.getMsgService?.();
+    if (!msgService) throw new Error("QQ 消息服务尚未就绪");
+    const chatType = peer.chatType;
+    const time = String(this.#session.getMSFService?.()?.getServerTime?.() ?? Math.floor(Date.now() / 1000));
+    const tag = msgService.generateMsgUniqueId?.(chatType, time) ?? `pnt-${Date.now()}-${Math.random()}`;
+    const sendPeer = { ...peer, guildId: tag };
+    const pending = new Promise<RawMessage | null>((resolve) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(tag);
+        resolve(null);
+      }, 8000);
+      timer.unref?.();
+      this.#pending.set(tag, { resolve, timer });
+    });
+    const result = await Promise.resolve(msgService.sendMsg("0", sendPeer, elements, new Map())) as GeneralCallResult;
+    if (result && typeof result.result === "number" && result.result !== 0) {
+      this.#cancelPending(tag);
+      throw new Error(result.errMsg || `发送失败 (${result.result})`);
+    }
+    const raw = await pending;
+    if (!raw || !raw.msgId) return { message_id: this.#syntheticId(peer) };
+    const shortId = this.#ids.register(peer, raw as unknown as RawMessageLike);
+    if (this.#options.reportSelfMessage) await this.#emitRaw(raw, peer, "message_sent");
+    return { message_id: shortId };
+  }
+
   #syntheticId(peer: PeerLike): number {
     return this.#ids.registerSynthetic(peer, {
       msgId: `local-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -496,9 +813,42 @@ export class QQAdapter {
     const shortId = this.#ids.register(peer, message as unknown as RawMessageLike);
     let senderUin = message.senderUin;
     if (!senderUin || senderUin === "0") senderUin = await this.resolveUinByUid(message.senderUid);
+    if (this.#options.emitRawEvents) {
+      this.#options.onEvent({
+        time: secondsOf(message.msgTime),
+        self_id: numberId(this.#self.uin),
+        post_type: "qq_raw",
+        sub_type: postType,
+        raw: toJsonSafe(message),
+      });
+    }
+    const group = message.chatType === ChatType.GROUP;
+    if (group && postType === "message") {
+      const fileElement = (message.elements ?? []).find((element) => element.fileElement)?.fileElement;
+      if (fileElement) {
+        const uploadKey = `group_upload:${message.peerUid}:${message.msgId}`;
+        if (!this.#seenNotices.has(uploadKey)) {
+          this.#seenNotices.add(uploadKey);
+          this.#options.onEvent({
+            time: secondsOf(message.msgTime),
+            self_id: numberId(this.#self.uin),
+            post_type: "notice",
+            notice_type: "group_upload",
+            group_id: numberId(message.peerUin || message.peerUid),
+            user_id: numberId(senderUin),
+            file: {
+              id: fileElement.fileUuid ?? "",
+              name: fileElement.fileName ?? "",
+              size: Number(fileElement.fileSize ?? 0),
+              busid: 0,
+              ...(fileElement.filePath ? { path: fileElement.filePath } : {}),
+            },
+          });
+        }
+      }
+    }
     const segments = await this.#convertElements(message, peer);
     const rawMessage = encodeCQ(segments);
-    const group = message.chatType === ChatType.GROUP;
     const event: OneBotEvent = {
       time: Number(message.msgTime) || Math.floor(Date.now() / 1000),
       self_id: numberId(this.#self.uin),
@@ -527,7 +877,9 @@ export class QQAdapter {
 
   async #convertElements(message: RawMessage, peer: PeerLike): Promise<Segment[]> {
     const segments: Segment[] = [];
-    for (const element of message.elements ?? []) {
+    for (const rawElement of message.elements ?? []) {
+      const element = rawElement as Record<string, any>;
+      let handled = true;
       if (element.textElement) {
         const atType = element.textElement.atType ?? AtType.UNKNOWN;
         if (atType === AtType.UNKNOWN) {
@@ -537,12 +889,24 @@ export class QQAdapter {
           let qq = "all";
           if (atType !== AtType.ALL) {
             const atUid = element.textElement.atNtUid ?? "";
-            qq = numberId(element.textElement.atUid) ? String(numberId(element.textElement.atUid)) : await this.resolveUinByUid(atUid);
+            qq = numberId(element.textElement.atUid)
+              ? String(numberId(element.textElement.atUid))
+              : await this.resolveUinByUid(atUid);
           }
           segments.push({ type: "at", data: { qq } });
         }
       } else if (element.faceElement) {
         segments.push({ type: "face", data: { id: String(element.faceElement.faceIndex ?? 0) } });
+      } else if (element.marketFaceElement) {
+        segments.push({
+          type: "mface",
+          data: {
+            emoji_package_id: String(element.marketFaceElement.emojiPackageId ?? ""),
+            emoji_id: String(element.marketFaceElement.emojiId ?? ""),
+            key: String(element.marketFaceElement.key ?? ""),
+            summary: element.marketFaceElement.faceName ?? "[商城表情]",
+          },
+        });
       } else if (element.picElement) {
         segments.push({
           type: "image",
@@ -560,6 +924,7 @@ export class QQAdapter {
             file: element.fileElement.fileName ?? "",
             file_size: Number(element.fileElement.fileSize ?? 0),
             ...(element.fileElement.filePath ? { path: element.fileElement.filePath } : {}),
+            ...(element.fileElement.fileUuid ? { file_id: element.fileElement.fileUuid } : {}),
           },
         });
       } else if (element.pttElement) {
@@ -581,12 +946,36 @@ export class QQAdapter {
       } else if (element.replyElement) {
         const rawId = element.replyElement.replayMsgId ?? "";
         const reply = rawId ? this.#ids.byRaw(peer, rawId) : undefined;
-        segments.push({
-          type: "reply",
-          data: { id: reply?.shortId ?? 0, seq: reply?.shortId ?? 0 },
-        });
+        segments.push({ type: "reply", data: { id: reply?.shortId ?? 0, seq: reply?.shortId ?? 0 } });
       } else if (element.arkElement?.bytesData) {
         segments.push({ type: "json", data: { data: element.arkElement.bytesData } });
+      } else if (element.multiForwardMsgElement) {
+        segments.push({
+          type: "forward",
+          data: {
+            id: message.msgId,
+            res_id: String(element.multiForwardMsgElement.resId ?? ""),
+            summary: element.multiForwardMsgElement.fileName ?? "",
+          },
+        });
+      } else if (element.giphyElement) {
+        segments.push({
+          type: "gif",
+          data: {
+            id: String(element.giphyElement.id ?? ""),
+            width: Number(element.giphyElement.width ?? 0),
+            height: Number(element.giphyElement.height ?? 0),
+          },
+        });
+      } else if (element.markdownElement) {
+        segments.push({ type: "markdown", data: { content: String(element.markdownElement.content ?? "") } });
+      } else if (element.grayTipElement || element.inlineKeyboardElement) {
+        handled = false;
+      } else {
+        handled = false;
+      }
+      if (!handled) {
+        segments.push({ type: "qq", data: { element: toJsonSafe(element) as any } });
       }
     }
     return segments.length ? segments : [{ type: "text", data: { text: "[暂不支持的消息类型]" } }];
@@ -689,11 +1078,41 @@ export class QQAdapter {
           });
           break;
         }
-        case "image":
+        case "image": {
+          const msgService = this.#msgService ?? this.#session.getMsgService?.();
+          if (!msgService) throw new Error("QQ 消息服务尚未就绪");
+          elements.push(await buildImageElement({
+            msgService,
+            tempDir: this.#options.tempDir,
+            logger: this.#log,
+          }, segment.data));
+          break;
+        }
+        case "file": {
+          const msgService = this.#msgService ?? this.#session.getMsgService?.();
+          if (!msgService) throw new Error("QQ 消息服务尚未就绪");
+          elements.push(await buildFileElement({
+            msgService,
+            tempDir: this.#options.tempDir,
+            logger: this.#log,
+          }, segment.data));
+          break;
+        }
+        case "mface":
+          elements.push(buildMarketFaceElement(segment.data));
+          break;
+        case "qq": {
+          const raw = reviveJson(segment.data.element ?? segment.data);
+          if (!raw || typeof raw !== "object" || typeof (raw as Record<string, unknown>).elementType !== "number") {
+            throw new Error("qq 消息段需要 element 原始 QQ 元素对象");
+          }
+          elements.push(raw);
+          break;
+        }
         case "record":
         case "video":
-        case "file":
-          throw new Error(`暂不支持发送 ${segment.type} 消息`);
+        case "forward":
+          throw new Error(`标准 ${segment.type} 发送尚未实现；可使用 qq 消息段透传原始元素，或通过 qq_call 上传后发送`);
         default:
           throw new Error(`不支持的 OneBot 消息段: ${segment.type}`);
       }

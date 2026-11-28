@@ -27,7 +27,7 @@ PacmanNTQQ 在 LiteLoaderQQNT 的架构思路上重新设计：把 QQ 复制到�
 - **隐私守卫与自动禁用**：原生 `LD_PRELOAD` 守卫拦截并上报 QQ 对真实用户目录的读取；检测到
   越界读取时，PacmanNTQQ 立即禁用本次会话的插件、持久化隐私锁并提示用户，默认退出 QQ。
 - **OneBot v11 插件**：内置 `onebotv11` 插件，在 QQ 设置页添加 PacmanNTQQ navtab，并提供 HTTP /
-  WebSocket 的正向、反向连接、认证 Key 与常用机器人 API。
+  WebSocket 的正向、反向连接、认证 Key、媒体/富消息、申请与群通知事件，以及 QQ 原始透传。
 
 ## 环境要求
 
@@ -110,8 +110,8 @@ https://raw.githubusercontent.com/BL-BlueLighting/PacmanNTQQ/main/plugins.json
 {
     "onebotv11": {
         "Name": "OneBot v11",
-        "Version": "1.0.3",
-        "Description": "Expose QQNT to bot frameworks through OneBot v11 HTTP and WebSocket transports.",
+        "Version": "1.1.0",
+        "Description": "Expose QQNT to bot frameworks through OneBot v11 HTTP and WebSocket transports, with a PacmanNTQQ settings panel.",
         "Author": "PacmanNTQQ",
         "RepoLink": "https://github.com/BL-BlueLighting/PacmanNTQQ.git",
         "Path": "examples/plugins/onebotv11",
@@ -223,13 +223,20 @@ pacntqq search --refresh
 - **WebSocket 正向**：Bot 框架连接 `ws://127.0.0.1:3001`；
 - **WebSocket 反向**：插件主动连接 Bot 框架并自动重连；
 - **HTTP 反向**：事件 POST 到 Bot 框架，支持 Bearer Key 和 HMAC-SHA1 签名；
+- **媒体与富消息**：发送图片/文件/商城表情，入站解析图片、文件、语音、视频、回复、合并转发、
+  ark、Markdown 等，未识别元素以 `qq` 原始段透传；
+- **事件与动作补全**：好友/群申请、管理员变更、成员增减、群文件上传、申请处理、群信息查询与
+  管理等；
+- **原始透传**：可选用 `emitRawEvents` 输出完整 QQ 原始消息，通过 `qq_send_raw_msg`、
+  `qq_call`、`qq_services` 直接调用 QQ wrapper 元素与服务；
 - 统一 **认证 Key**、心跳、生命周期事件，以及常用消息/查询/群管理 API。
 
-设置页中可实时修改认证 Key、Host/Port、反向 URL 和心跳间隔，保存后立即重载网络传输。详细配置、
-支持的动作和限制见 [插件 README](examples/plugins/onebotv11/README.md)。
+设置页中可实时修改认证 Key、Host/Port、反向 URL、心跳间隔和原始事件上报，保存后立即生效。
+详细配置、支持的动作、媒体格式与原始透传约定见
+[插件 README](examples/plugins/onebotv11/README.md)。
 
-> 插件实现的是常用 OneBot v11 子集，不是 NapCat 的完整替代品；媒体发送尚未实现。它依赖 QQ
-> wrapper 内部接口，QQ 客户端升级可能导致需要适配。
+> 插件实现的是常用 OneBot v11 子集加 QQ 原始透传兜底，不是 NapCat 的完整替代品；语音/视频/
+> 合并转发的标准发送仍依赖原始元素。它依赖 QQ wrapper 内部接口，QQ 客户端升级可能导致需要适配。
 
 ## 隔离与“反检测”
 
@@ -321,7 +328,8 @@ npm run dev -- --help
 ```
 
 测试使用伪造的 QQ 目录、mock Electron、mock QQ 会话和隔离的临时 HOME，不会登录真实 QQ。
-覆盖 OneBot HTTP/WS 正向/反向传输、认证、HMAC、消息转换、动作分发与设置页 navtab。若系统安装了
+覆盖 OneBot HTTP/WS 正向/反向传输、认证、HMAC、消息转换、媒体/原始元素发送、申请与群通知事件、
+动作分发与设置页 navtab。若系统安装了
 Electron 与 Xvfb，还会在虚拟显示器中运行真实 Electron 注入测试（preload bridge、renderer 插件、
 自定义协议和插件 IPC）；否则该测试自动跳过。原生守卫有独立自测（见 `pacntqq doctor` 与
 `tests/integration/guard.test.ts`）。

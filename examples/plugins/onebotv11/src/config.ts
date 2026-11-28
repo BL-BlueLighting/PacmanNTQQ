@@ -31,6 +31,8 @@ export interface OneBotPluginConfig {
   heartbeatInterval: number;
   reportSelfMessage: boolean;
   messageFormat: "array" | "string";
+  /** Emit a qq_raw event containing the unmodified RawMessage for every message. */
+  emitRawEvents: boolean;
   debug: boolean;
 }
 
@@ -43,6 +45,7 @@ export const DEFAULT_CONFIG: OneBotPluginConfig = {
   heartbeatInterval: 30000,
   reportSelfMessage: false,
   messageFormat: "array",
+  emitRawEvents: false,
   debug: false,
 };
 
@@ -123,6 +126,7 @@ export function normalizeConfig(raw: unknown): OneBotPluginConfig {
     heartbeatInterval: positive(root.heartbeatInterval, DEFAULT_CONFIG.heartbeatInterval),
     reportSelfMessage: bool(root.reportSelfMessage, DEFAULT_CONFIG.reportSelfMessage),
     messageFormat: root.messageFormat === "string" ? "string" : "array",
+    emitRawEvents: bool(root.emitRawEvents, DEFAULT_CONFIG.emitRawEvents),
     debug: bool(root.debug, DEFAULT_CONFIG.debug),
   };
 }

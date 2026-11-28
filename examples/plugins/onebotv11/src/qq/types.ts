@@ -136,6 +136,16 @@ export interface QQMessageService {
   removeKernelMsgListener?(id: number | string): void;
   recallMsg?(peer: Peer, msgIds: string[]): Promise<GeneralCallResult>;
   getMsgsByMsgId?(peer: Peer, ids: string[]): Promise<GeneralCallResult & { msgList?: RawMessage[] }>;
+  getRichMediaFilePathForGuild?(arg: {
+    md5HexStr: string;
+    fileName: string;
+    elementType: number;
+    elementSubType: number;
+    thumbSize: number;
+    needCreate: boolean;
+    downloadType: number;
+    file_uuid: string;
+  }): string;
 }
 
 export interface QQGroupMember {
@@ -180,6 +190,12 @@ export interface QQGroupService {
   modifyGroupName?(groupCode: string, name: string, isNormalMember?: boolean): Promise<GeneralCallResult>;
   getUinByUids?(uids: string[]): Promise<{ uins: Map<string, string> }>;
   getUidByUins?(uins: string[]): Promise<{ uids: Map<string, string> }>;
+  addKernelGroupListener?(listener: unknown): number;
+  removeKernelGroupListener?(id: number): void;
+  operateSysNotify?(doubt: boolean, arg: unknown): Promise<GeneralCallResult>;
+  modifyMemberRole?(groupCode: string, uid: string, role: number): void;
+  quitGroup?(groupCode: string, needDeleteLocalMsg?: boolean): Promise<GeneralCallResult>;
+  destroyGroup?(groupCode: string): Promise<GeneralCallResult>;
 }
 
 export interface QQUixConvertService {
@@ -191,6 +207,36 @@ export interface QQBuddyService {
   getBuddyListV2?(callFrom: string, reqType: number): Promise<GeneralCallResult & { data?: Array<{ buddyUids?: string[] }> }>;
   getBuddyListV2?(callFrom: string, isPullRefresh: boolean, reqType: number): Promise<GeneralCallResult & { data?: Array<{ buddyUids?: string[] }> }>;
   getBuddyListFromCache?(reqType: number): Promise<Array<{ buddyUids?: string[] }>>;
+  addKernelBuddyListener?(listener: unknown): number;
+  removeKernelBuddyListener?(id: number): void;
+  getBuddyReq?(): Promise<GeneralCallResult & { buddyReqs?: BuddyReq[]; unreadNums?: number }>;
+  approvalFriendRequest?(arg: { friendUid: string; reqTime: string; accept: boolean }): Promise<void>;
+  setBuddyRemark?(uid: string, remark: string): void;
+  clearBuddyReqUnreadCnt?(): Promise<GeneralCallResult>;
+}
+
+export interface BuddyReq {
+  friendUid: string;
+  reqTime: string;
+  extWords?: string;
+  isInitiator?: boolean;
+  isDecide?: boolean;
+  isUnread?: boolean;
+  reqType?: number;
+  [key: string]: unknown;
+}
+
+export interface GroupNotify {
+  seq: string;
+  type: number;
+  status: number;
+  group: { groupCode: string; groupName?: string };
+  user1?: { uid: string; nickName?: string };
+  user2?: { uid: string; nickName?: string };
+  actionUser?: { uid: string; nickName?: string };
+  actionTime?: string;
+  postscript?: string;
+  [key: string]: unknown;
 }
 
 export interface QQProfileService {

@@ -72,18 +72,25 @@ export function registerActions(core: OneBotCore, context: ActionContext, logger
     };
   });
 
-  core.registerAction("can_send_image", () => ({ yes: false }));
+  core.registerAction("can_send_image", () => ({ yes: context.getAdapter() !== null }));
   core.registerAction("can_send_record", () => ({ yes: false }));
 
-  const send = async (params: Record<string, unknown>, chatType: 1 | 2) => {
+  const resolvePeer = async (
+    params: Record<string, unknown>,
+    forcedChatType?: 1 | 2,
+  ): Promise<{ chatType: 1 | 2; peerUid: string; guildId: string }> => {
     const adapter = requireAdapter(context);
+    const chatType = forcedChatType
+      ?? (params.message_type === "group" || (params.group_id !== undefined && params.user_id === undefined) ? 2 : 1);
     const peerUid = chatType === 2
       ? idText(params.group_id, "group_id")
       : await adapter.resolveUidByUin(idText(params.user_id, "user_id"));
-    return adapter.sendMessage(
-      { chatType, peerUid, guildId: "" },
-      messageSegments(params),
-    );
+    return { chatType, peerUid, guildId: "" };
+  };
+
+  const send = async (params: Record<string, unknown>, chatType: 1 | 2) => {
+    const adapter = requireAdapter(context);
+    return adapter.sendMessage(await resolvePeer(params, chatType), messageSegments(params));
   };
 
   core.registerAction("send_private_msg", (params) => send(params, 1));
@@ -178,6 +185,65 @@ export function registerActions(core: OneBotCore, context: ActionContext, logger
       text(params.group_name, "group_name"),
     );
     return null;
+  });
+
+  core.registerAction("get_group_info", async (params) => {
+    return requireAdapter(context).getGroupInfo(idText(params.group_id, "group_id"));
+  });
+
+  core.registerAction("set_group_admin", async (params) => {
+    await requireAdapter(context).setGroupAdmin(
+      idText(params.group_id, "group_id"),
+      idText(params.user_id, "user_id"),
+      booleanValue(params.enable, true),
+    );
+    return null;
+  });
+
+  core.registerAction("set_group_leave", async (params) => {
+    await requireAdapter(context).leaveGroup(
+      idText(params.group_id, "group_id"),
+      booleanValue(params.is_dismiss, false),
+    );
+    return null;
+  });
+
+  core.registerAction("set_friend_add_request", async (params) => {
+    await requireAdapter(context).requestFriend(
+      idText(params.flag, "flag"),
+      booleanValue(params.approve, true),
+      typeof params.remark === "string" ? params.remark : undefined,
+    );
+    return null;
+  });
+
+  core.registerAction("set_group_add_request", async (params) => {
+    await requireAdapter(context).requestGroup(
+      idText(params.flag, "flag"),
+      booleanValue(params.approve, true),
+      typeof params.reason === "string" ? params.reason : " ",
+    );
+    return null;
+  });
+
+  core.registerAction("qq_send_raw_msg", async (params) => {
+    const adapter = requireAdapter(context);
+    const elements = Array.isArray(params.elements) ? params.elements : [];
+    return adapter.sendRawMessage(await resolvePeer(params), elements);
+  });
+
+  core.registerAction("qq_call", async (params) => {
+    const adapter = requireAdapter(context);
+    const args = Array.isArray(params.args) ? params.args : [];
+    return adapter.callQQService(
+      text(params.service, "service"),
+      text(params.method, "method"),
+      args,
+    );
+  });
+
+  core.registerAction("qq_services", () => {
+    return requireAdapter(context).listQQServices();
   });
 
   logger.info(`[onebot] registered ${core.getStatus().actions} actions`);

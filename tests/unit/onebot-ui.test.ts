@@ -152,5 +152,6 @@ describe("OneBot settings navtab", () => {
     expect(savedConfigs.length).toBeGreaterThan(0);
     expect(savedConfigs.at(-1)?.accessToken).toBe("new-key");
     expect(savedConfigs.at(-1)?.http?.port).toBe(3000);
+    expect(savedConfigs.at(-1)?.emitRawEvents).toBe(false);
   });
 });

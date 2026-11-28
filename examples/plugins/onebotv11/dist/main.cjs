@@ -3782,8 +3782,8 @@ __export(main_exports, {
   onUnload: () => onUnload
 });
 module.exports = __toCommonJS(main_exports);
-var import_node_fs = __toESM(require("node:fs"), 1);
-var import_node_path = __toESM(require("node:path"), 1);
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path2 = __toESM(require("node:path"), 1);
 
 // examples/plugins/onebotv11/src/config.ts
 var DEFAULT_CONFIG = {
@@ -3795,6 +3795,7 @@ var DEFAULT_CONFIG = {
   heartbeatInterval: 3e4,
   reportSelfMessage: false,
   messageFormat: "array",
+  emitRawEvents: false,
   debug: false
 };
 function obj(value) {
@@ -3863,12 +3864,16 @@ function normalizeConfig(raw) {
     heartbeatInterval: positive(root.heartbeatInterval, DEFAULT_CONFIG.heartbeatInterval),
     reportSelfMessage: bool(root.reportSelfMessage, DEFAULT_CONFIG.reportSelfMessage),
     messageFormat: root.messageFormat === "string" ? "string" : "array",
+    emitRawEvents: bool(root.emitRawEvents, DEFAULT_CONFIG.emitRawEvents),
     debug: bool(root.debug, DEFAULT_CONFIG.debug)
   };
 }
 function publicConfig(config) {
   return JSON.parse(JSON.stringify(config));
 }
+
+// examples/plugins/onebotv11/src/qq/adapter.ts
+var import_node_fs2 = __toESM(require("node:fs"), 1);
 
 // examples/plugins/onebotv11/src/onebot/cq.ts
 function escapeCQText(text2) {
@@ -3882,6 +3887,7 @@ function encodeCQ(segments) {
     if (segment.type === "text") {
       return escapeCQText(String(segment.data.text ?? ""));
     }
+    if (segment.type === "qq") return "[CQ:qq]";
     const values = Object.entries(segment.data).filter(([, value]) => value !== void 0 && value !== null && value !== "").map(([key, value]) => `${key}=${escapeCQText(String(value))}`).join(",");
     return `[CQ:${segment.type}${values ? `,${values}` : ""}]`;
   }).join("");
@@ -3991,6 +3997,77 @@ var MessageIdStore = class {
   }
 };
 
+// examples/plugins/onebotv11/src/onebot/json-safe.ts
+var MAX_DEPTH = 24;
+var MAX_ARRAY = 1e4;
+function toJsonSafe(value, depth = 0, seen = /* @__PURE__ */ new WeakSet()) {
+  if (value === null || value === void 0) return value;
+  const type = typeof value;
+  if (type === "string" || type === "boolean") return value;
+  if (type === "number") return Number.isFinite(value) ? value : String(value);
+  if (type === "bigint") return { $bigint: value.toString() };
+  if (type === "function" || type === "symbol") return void 0;
+  if (depth >= MAX_DEPTH) return "[MaxDepth]";
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return { $buffer: Buffer.from(value).toString("base64") };
+  }
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  const object = value;
+  if (seen.has(object)) return "[Circular]";
+  seen.add(object);
+  try {
+    if (value instanceof Map) {
+      return {
+        $map: [...value.entries()].slice(0, MAX_ARRAY).map(([key, entry]) => [toJsonSafe(key, depth + 1, seen), toJsonSafe(entry, depth + 1, seen)])
+      };
+    }
+    if (value instanceof Set) {
+      return { $set: [...value.values()].slice(0, MAX_ARRAY).map((entry) => toJsonSafe(entry, depth + 1, seen)) };
+    }
+    if (Array.isArray(value)) {
+      return value.slice(0, MAX_ARRAY).map((entry) => toJsonSafe(entry, depth + 1, seen));
+    }
+    if (value instanceof Error) {
+      return { name: value.name, message: value.message, stack: value.stack };
+    }
+    const output = {};
+    for (const key of Object.keys(value).slice(0, 500)) {
+      const entry = toJsonSafe(value[key], depth + 1, seen);
+      if (entry !== void 0) output[key] = entry;
+    }
+    return output;
+  } finally {
+    seen.delete(object);
+  }
+}
+function reviveJson(value, depth = 0) {
+  if (value === null || value === void 0) return value;
+  if (depth >= MAX_DEPTH) throw new Error("\u53C2\u6570\u5D4C\u5957\u8FC7\u6DF1");
+  if (Array.isArray(value)) return value.map((entry) => reviveJson(entry, depth + 1));
+  if (typeof value !== "object") return value;
+  const object = value;
+  if (typeof object.$buffer === "string") return Buffer.from(object.$buffer, "base64");
+  if (typeof object.$bigint === "string") return BigInt(object.$bigint);
+  if (Array.isArray(object.$map)) {
+    return new Map(object.$map.map((entry) => {
+      if (!Array.isArray(entry) || entry.length !== 2) throw new Error("\u65E0\u6548\u7684 $map \u53C2\u6570");
+      return [reviveJson(entry[0], depth + 1), reviveJson(entry[1], depth + 1)];
+    }));
+  }
+  if (Array.isArray(object.$set)) {
+    return new Set(object.$set.map((entry) => reviveJson(entry, depth + 1)));
+  }
+  const output = {};
+  for (const [key, entry] of Object.entries(object)) output[key] = reviveJson(entry, depth + 1);
+  return output;
+}
+
+// examples/plugins/onebotv11/src/qq/media.ts
+var import_node_crypto = __toESM(require("node:crypto"), 1);
+var import_node_fs = __toESM(require("node:fs"), 1);
+var import_node_path = __toESM(require("node:path"), 1);
+var import_node_url = require("node:url");
+
 // examples/plugins/onebotv11/src/qq/types.ts
 var ChatType = {
   C2C: 1,
@@ -4022,6 +4099,228 @@ var SendStatus = {
   SUCCESS_NOSEQ: 3
 };
 
+// examples/plugins/onebotv11/src/qq/media.ts
+var MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+var PIC_TYPE_BY_EXT = {
+  png: 1001,
+  apng: 2001,
+  jpg: 1e3,
+  jpeg: 1e3,
+  gif: 2e3,
+  webp: 1002,
+  bmp: 1005
+};
+function randomName(extension2) {
+  return `pnt-${import_node_crypto.default.randomUUID()}${extension2 ? `.${extension2}` : ""}`;
+}
+function extensionFromName(name) {
+  return import_node_path.default.extname(name).slice(1).toLowerCase();
+}
+function safeName(value) {
+  return import_node_path.default.basename(value).replace(/[^\w.\-]+/g, "_").slice(0, 180) || "media";
+}
+function imageInfo(buffer) {
+  if (buffer.length >= 24 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
+    const apng = buffer.includes(Buffer.from("acTL"));
+    return { ext: apng ? "apng" : "png", picType: apng ? 2001 : 1001, width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if (buffer.length >= 10 && buffer.subarray(0, 3).toString("ascii") === "GIF") {
+    return { ext: "gif", picType: 2e3, width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
+  }
+  if (buffer.length >= 4 && buffer[0] === 255 && buffer[1] === 216) {
+    let offset = 2;
+    while (offset + 9 < buffer.length) {
+      if (buffer[offset] !== 255) {
+        offset += 1;
+        continue;
+      }
+      const marker = buffer[offset + 1];
+      if (marker >= 192 && marker <= 195) {
+        return {
+          ext: "jpg",
+          picType: PIC_TYPE_BY_EXT.jpg,
+          height: buffer.readUInt16BE(offset + 5),
+          width: buffer.readUInt16BE(offset + 7)
+        };
+      }
+      const length = buffer.readUInt16BE(offset + 2);
+      if (!length) break;
+      offset += 2 + length;
+    }
+    return { ext: "jpg", picType: PIC_TYPE_BY_EXT.jpg, width: 0, height: 0 };
+  }
+  if (buffer.length >= 30 && buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") {
+    const kind = buffer.subarray(12, 16).toString("ascii");
+    if (kind === "VP8X") {
+      return {
+        ext: "webp",
+        picType: PIC_TYPE_BY_EXT.webp,
+        width: 1 + buffer.readUIntLE(24, 3),
+        height: 1 + buffer.readUIntLE(27, 3)
+      };
+    }
+    if (kind === "VP8L" && buffer.length >= 25) {
+      const bits = buffer.readUInt32LE(21);
+      return {
+        ext: "webp",
+        picType: PIC_TYPE_BY_EXT.webp,
+        width: (bits & 16383) + 1,
+        height: (bits >> 14 & 16383) + 1
+      };
+    }
+    return { ext: "webp", picType: PIC_TYPE_BY_EXT.webp, width: 0, height: 0 };
+  }
+  if (buffer.length >= 26 && buffer.subarray(0, 2).toString("ascii") === "BM") {
+    return {
+      ext: "bmp",
+      picType: PIC_TYPE_BY_EXT.bmp,
+      width: Math.abs(buffer.readInt32LE(18)),
+      height: Math.abs(buffer.readInt32LE(22))
+    };
+  }
+  return null;
+}
+async function download(url, tempDir) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2e4);
+  timer.unref?.();
+  try {
+    const response = await fetch(url, { signal: controller.signal, redirect: "follow" });
+    if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+    const length = Number(response.headers.get("content-length") ?? 0);
+    if (length > MAX_MEDIA_BYTES) throw new Error("\u5A92\u4F53\u6587\u4EF6\u8D85\u8FC7 50 MiB");
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > MAX_MEDIA_BYTES) throw new Error("\u5A92\u4F53\u6587\u4EF6\u8D85\u8FC7 50 MiB");
+    const urlName = safeName(decodeURIComponent(new URL(url).pathname.split("/").pop() || "remote-media"));
+    const filePath = import_node_path.default.join(tempDir, randomName(extensionFromName(urlName)));
+    import_node_fs.default.mkdirSync(tempDir, { recursive: true, mode: 448 });
+    import_node_fs.default.writeFileSync(filePath, buffer, { mode: 384 });
+    return { filePath, fileName: urlName };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function resolveSource(data, tempDir) {
+  const fileField = typeof data.file === "string" ? data.file : "";
+  const urlField = typeof data.url === "string" ? data.url : "";
+  const preferredName = typeof data.name === "string" && data.name ? safeName(data.name) : typeof data.file_name === "string" && data.file_name ? safeName(data.file_name) : "";
+  if (fileField.startsWith("base64://") || fileField.startsWith("data:")) {
+    const base64 = fileField.startsWith("data:") ? fileField.slice(fileField.indexOf(",") + 1) : fileField.slice("base64://".length);
+    const buffer = Buffer.from(base64, "base64");
+    if (buffer.length > MAX_MEDIA_BYTES) throw new Error("\u5A92\u4F53\u6587\u4EF6\u8D85\u8FC7 50 MiB");
+    const ext = extensionFromName(preferredName) || (imageInfo(buffer)?.ext ?? "bin");
+    const fileName = preferredName || randomName(ext);
+    const filePath = import_node_path.default.join(tempDir, randomName(ext));
+    import_node_fs.default.mkdirSync(tempDir, { recursive: true, mode: 448 });
+    import_node_fs.default.writeFileSync(filePath, buffer, { mode: 384 });
+    return { filePath, fileName, isTemp: true };
+  }
+  const remote = fileField.startsWith("http://") || fileField.startsWith("https://") ? fileField : urlField.startsWith("http://") || urlField.startsWith("https://") ? urlField : "";
+  if (remote) {
+    const downloaded = await download(remote, tempDir);
+    return {
+      filePath: downloaded.filePath,
+      fileName: preferredName || downloaded.fileName,
+      isTemp: true
+    };
+  }
+  let localPath = fileField || urlField;
+  if (localPath.startsWith("file://")) localPath = (0, import_node_url.fileURLToPath)(localPath);
+  if (!localPath || !import_node_path.default.isAbsolute(localPath)) {
+    throw new Error("\u5A92\u4F53\u6765\u6E90\u5FC5\u987B\u662F http(s) URL\u3001base64://\u3001data: URL\u3001file:// \u6216\u7EDD\u5BF9\u6587\u4EF6\u8DEF\u5F84");
+  }
+  const stat = import_node_fs.default.statSync(localPath);
+  if (!stat.isFile()) throw new Error(`\u5A92\u4F53\u8DEF\u5F84\u4E0D\u662F\u6587\u4EF6: ${localPath}`);
+  if (stat.size > MAX_MEDIA_BYTES) throw new Error("\u5A92\u4F53\u6587\u4EF6\u8D85\u8FC7 50 MiB");
+  return { filePath: localPath, fileName: preferredName || safeName(localPath), isTemp: false };
+}
+function mediaPathFor(context, source, elementType, elementSubType) {
+  const md5 = import_node_crypto.default.createHash("md5").update(import_node_fs.default.readFileSync(source.filePath)).digest("hex");
+  const getter = context.msgService.getRichMediaFilePathForGuild;
+  if (typeof getter !== "function") throw new Error("QQ \u5F53\u524D\u7248\u672C\u4E0D\u652F\u6301\u6784\u5EFA\u5A92\u4F53\u53D1\u9001\u8DEF\u5F84");
+  const mediaPath = getter.call(context.msgService, {
+    md5HexStr: md5,
+    fileName: source.fileName,
+    elementType,
+    elementSubType,
+    thumbSize: 0,
+    needCreate: true,
+    downloadType: 1,
+    file_uuid: ""
+  });
+  if (!mediaPath || typeof mediaPath !== "string") throw new Error("QQ \u672A\u8FD4\u56DE\u5A92\u4F53\u4FDD\u5B58\u8DEF\u5F84");
+  import_node_fs.default.mkdirSync(import_node_path.default.dirname(mediaPath), { recursive: true });
+  import_node_fs.default.copyFileSync(source.filePath, mediaPath);
+  return mediaPath;
+}
+async function buildImageElement(context, data) {
+  const source = await resolveSource(data, context.tempDir);
+  try {
+    const buffer = import_node_fs.default.readFileSync(source.filePath);
+    const info = imageInfo(buffer);
+    if (!info) throw new Error("\u65E0\u6CD5\u8BC6\u522B\u56FE\u7247\u683C\u5F0F\uFF08\u4EC5\u652F\u6301 PNG/JPEG/GIF/WebP/BMP\uFF09");
+    const fileName = extensionFromName(source.fileName) === info.ext ? source.fileName : `${import_node_path.default.basename(source.fileName, import_node_path.default.extname(source.fileName))}.${info.ext}`;
+    const withName = { ...source, fileName };
+    const mediaPath = mediaPathFor(context, withName, ElementType.PIC, Number(data.sub_type ?? 0) || 0);
+    return {
+      elementType: ElementType.PIC,
+      elementId: "",
+      picElement: {
+        md5HexStr: import_node_crypto.default.createHash("md5").update(buffer).digest("hex"),
+        fileSize: String(buffer.length),
+        picWidth: info.width,
+        picHeight: info.height,
+        fileName,
+        sourcePath: mediaPath,
+        original: true,
+        picType: info.picType,
+        picSubType: Number(data.sub_type ?? 0) || 0,
+        fileUuid: "",
+        fileSubId: "",
+        thumbFileSize: 0,
+        summary: String(data.summary ?? fileName)
+      }
+    };
+  } finally {
+    if (source.isTemp) import_node_fs.default.rmSync(source.filePath, { force: true });
+  }
+}
+async function buildFileElement(context, data) {
+  const source = await resolveSource(data, context.tempDir);
+  try {
+    const stat = import_node_fs.default.statSync(source.filePath);
+    if (!stat.size) throw new Error("\u6587\u4EF6\u5927\u5C0F\u4E3A 0");
+    const mediaPath = mediaPathFor(context, source, ElementType.FILE, 0);
+    return {
+      elementType: ElementType.FILE,
+      elementId: "",
+      fileElement: {
+        fileName: source.fileName,
+        folderId: String(data.folder_id ?? ""),
+        filePath: mediaPath,
+        fileSize: String(stat.size)
+      }
+    };
+  } finally {
+    if (source.isTemp) import_node_fs.default.rmSync(source.filePath, { force: true });
+  }
+}
+function buildMarketFaceElement(data) {
+  const packageId = String(data.emoji_package_id ?? data.package_id ?? "");
+  const emojiId = String(data.emoji_id ?? data.id ?? "");
+  if (!packageId || !emojiId) throw new Error("\u5546\u57CE\u8868\u60C5\u9700\u8981 emoji_package_id \u548C emoji_id");
+  return {
+    elementType: ElementType.MFACE,
+    elementId: "",
+    marketFaceElement: {
+      emojiPackageId: packageId,
+      emojiId,
+      key: String(data.key ?? ""),
+      faceName: String(data.summary ?? "[\u5546\u57CE\u8868\u60C5]")
+    }
+  };
+}
+
 // examples/plugins/onebotv11/src/qq/adapter.ts
 var MAX_MEMBER_CACHE = 32;
 function sleep(ms) {
@@ -4047,6 +4346,11 @@ function numberId(value) {
   const result = Number(value);
   return Number.isFinite(result) && result > 0 ? result : 0;
 }
+function secondsOf(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0) return Math.floor(Date.now() / 1e3);
+  return number > 1e12 ? Math.floor(number / 1e3) : Math.floor(number);
+}
 function roleName(role) {
   if (role === 4) return "owner";
   if (role === 3) return "admin";
@@ -4061,16 +4365,24 @@ var QQAdapter = class {
   #pending = /* @__PURE__ */ new Map();
   #seen = /* @__PURE__ */ new Set();
   #memberCache = /* @__PURE__ */ new Map();
+  #buddyRequests = /* @__PURE__ */ new Map();
+  #groupNotifies = /* @__PURE__ */ new Map();
+  #seenNotices = /* @__PURE__ */ new Set();
   #self;
   #listenerId = null;
+  #buddyListenerId = null;
+  #groupListenerId = null;
   #started = false;
   #stopped = false;
   #msgService = null;
+  #buddyService = null;
+  #groupService = null;
   constructor(session, self, logger, options) {
     this.#session = session;
     this.#self = self;
     this.#log = logger;
     this.#options = options;
+    import_node_fs2.default.mkdirSync(options.tempDir, { recursive: true, mode: 448 });
   }
   get self() {
     return this.#self;
@@ -4081,6 +4393,9 @@ var QQAdapter = class {
     }
     if (options.messageFormat === "array" || options.messageFormat === "string") {
       this.#options.messageFormat = options.messageFormat;
+    }
+    if (typeof options.emitRawEvents === "boolean") {
+      this.#options.emitRawEvents = options.emitRawEvents;
     }
   }
   async start() {
@@ -4109,6 +4424,8 @@ var QQAdapter = class {
     };
     this.#listenerId = msgService.addKernelMsgListener(listener);
     this.#log.info("[onebot] QQ message listener attached");
+    this.#attachBuddyListener();
+    this.#attachGroupListener();
     await this.#resolveNickname();
   }
   async stop() {
@@ -4126,7 +4443,21 @@ var QQAdapter = class {
         this.#log.debug("[onebot] remove message listener failed", error);
       }
     }
+    if (this.#buddyService && this.#buddyListenerId !== null) {
+      try {
+        this.#buddyService.removeKernelBuddyListener?.(this.#buddyListenerId);
+      } catch {
+      }
+    }
+    if (this.#groupService && this.#groupListenerId !== null) {
+      try {
+        this.#groupService.removeKernelGroupListener?.(this.#groupListenerId);
+      } catch {
+      }
+    }
     this.#listenerId = null;
+    this.#buddyListenerId = null;
+    this.#groupListenerId = null;
   }
   async resolveUinByUid(uid) {
     if (!uid) return "0";
@@ -4177,36 +4508,148 @@ var QQAdapter = class {
     throw new Error(`\u65E0\u6CD5\u89E3\u6790 QQ ${value} \u7684 UID`);
   }
   async sendMessage(peer, segments) {
-    const msgService = this.#msgService ?? this.#session.getMsgService?.();
-    if (!msgService) throw new Error("QQ \u6D88\u606F\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
     const elements = await this.#buildElements(peer, segments);
     if (!elements.length) throw new Error("\u6D88\u606F\u4E3A\u7A7A");
-    const chatType = peer.chatType;
-    const time = String(this.#session.getMSFService?.()?.getServerTime?.() ?? Math.floor(Date.now() / 1e3));
-    const tag = msgService.generateMsgUniqueId?.(chatType, time) ?? `pnt-${Date.now()}-${Math.random()}`;
-    const sendPeer = { ...peer, guildId: tag };
-    const pending = new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(tag);
-        resolve(null);
-      }, 8e3);
-      timer.unref?.();
-      this.#pending.set(tag, { resolve, timer });
+    return this.#sendElements(peer, elements);
+  }
+  async sendRawMessage(peer, rawElements) {
+    if (!Array.isArray(rawElements) || !rawElements.length) throw new Error("elements \u4E0D\u80FD\u4E3A\u7A7A");
+    const elements = rawElements.map((item) => reviveJson(item));
+    for (const element of elements) {
+      if (!element || typeof element !== "object" || typeof element.elementType !== "number") {
+        throw new Error("\u6BCF\u4E2A\u539F\u59CB QQ \u6D88\u606F\u5143\u7D20\u90FD\u5FC5\u987B\u5305\u542B\u6570\u5B57 elementType");
+      }
+    }
+    return this.#sendElements(peer, elements);
+  }
+  async callQQService(serviceName, method, args) {
+    const aliases = {
+      uix: "getUixConvertService",
+      msf: "getMSFService",
+      richmedia: "getRichMediaService",
+      recent: "getRecentContactService",
+      recentcontact: "getRecentContactService",
+      file: "getFileAssistantService",
+      fileassistant: "getFileAssistantService",
+      online: "getOnlineStatusService",
+      onlinestatus: "getOnlineStatusService",
+      profilelike: "getProfileLikeService",
+      node: "getNodeMiscService",
+      nodemisc: "getNodeMiscService"
+    };
+    const normalized = serviceName.toLowerCase();
+    const getterName = aliases[normalized] ?? (serviceName.startsWith("get") && serviceName.endsWith("Service") ? serviceName : `get${serviceName.charAt(0).toUpperCase()}${serviceName.slice(1)}Service`);
+    if (!/^get[A-Za-z0-9_]+Service$/.test(getterName)) throw new Error("\u65E0\u6548\u7684 QQ service \u540D\u79F0");
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(method) || method === "constructor" || method === "__proto__") {
+      throw new Error("\u65E0\u6548\u7684 QQ service \u65B9\u6CD5\u540D");
+    }
+    const getter = this.#session[getterName];
+    if (typeof getter !== "function") throw new Error(`QQ service \u4E0D\u5B58\u5728: ${getterName}`);
+    const service = getter.call(this.#session);
+    if (!service || typeof service !== "object" && typeof service !== "function") {
+      throw new Error(`QQ service \u672A\u521D\u59CB\u5316: ${getterName}`);
+    }
+    const fn = service[method];
+    if (typeof fn !== "function") throw new Error(`${getterName}.${method} \u4E0D\u5B58\u5728`);
+    const revivedArgs = reviveJson(args);
+    if (!Array.isArray(revivedArgs)) throw new Error("args \u5FC5\u987B\u662F\u6570\u7EC4");
+    const result = await Promise.resolve(
+      Reflect.apply(fn, service, revivedArgs)
+    );
+    return toJsonSafe(result);
+  }
+  listQQServices() {
+    const output = {};
+    const getters = /* @__PURE__ */ new Set();
+    let sessionCursor = this.#session;
+    while (sessionCursor && sessionCursor !== Object.prototype) {
+      for (const name of Object.getOwnPropertyNames(sessionCursor)) {
+        if (/^get[A-Za-z0-9_]+Service$/.test(name)) getters.add(name);
+      }
+      sessionCursor = Object.getPrototypeOf(sessionCursor);
+    }
+    for (const key of getters) {
+      try {
+        const service = this.#session[key];
+        if (typeof service !== "function") continue;
+        const instance = service.call(this.#session);
+        if (!instance) {
+          output[key] = [];
+          continue;
+        }
+        const methods = /* @__PURE__ */ new Set();
+        let cursor = instance;
+        while (cursor && cursor !== Object.prototype) {
+          for (const name of Object.getOwnPropertyNames(cursor)) {
+            if (name === "constructor") continue;
+            const value = cursor[name];
+            if (typeof value === "function") methods.add(name);
+          }
+          cursor = Object.getPrototypeOf(cursor);
+          if (methods.size > 500) break;
+        }
+        output[key] = [...methods].sort();
+      } catch {
+        output[key] = [];
+      }
+    }
+    return output;
+  }
+  async getGroupInfo(groupId) {
+    const groups = await this.getGroupList(true);
+    const group = groups.find((item) => Number(item.group_id) === Number(groupId));
+    if (!group) throw new Error("\u7FA4\u4E0D\u5B58\u5728\u6216\u4E0D\u53EF\u89C1");
+    return group;
+  }
+  async setGroupAdmin(groupId, userId, enable) {
+    const service = this.#session.getGroupService?.();
+    if (!service?.modifyMemberRole) throw new Error("QQ \u7FA4\u7BA1\u7406\u5458\u63A5\u53E3\u4E0D\u53EF\u7528");
+    const uid = await this.resolveUidByUin(userId);
+    await Promise.resolve(service.modifyMemberRole(groupId, uid, enable ? 3 : 2));
+  }
+  async leaveGroup(groupId, dismiss) {
+    const service = this.#session.getGroupService?.();
+    if (dismiss) {
+      if (!service?.destroyGroup) throw new Error("QQ \u89E3\u6563\u7FA4\u63A5\u53E3\u4E0D\u53EF\u7528");
+      const result2 = await service.destroyGroup(groupId);
+      if (result2?.result !== 0) throw new Error(result2?.errMsg || "\u89E3\u6563\u7FA4\u5931\u8D25");
+      return;
+    }
+    if (!service?.quitGroup) throw new Error("QQ \u9000\u7FA4\u63A5\u53E3\u4E0D\u53EF\u7528");
+    const result = await service.quitGroup(groupId);
+    if (result?.result !== 0) throw new Error(result?.errMsg || "\u9000\u7FA4\u5931\u8D25");
+  }
+  async requestFriend(flag, approve, remark) {
+    const service = this.#buddyService ?? this.#session.getBuddyService?.();
+    if (!service?.approvalFriendRequest) throw new Error("QQ \u597D\u53CB\u8BF7\u6C42\u63A5\u53E3\u4E0D\u53EF\u7528");
+    const request = this.#buddyRequests.get(flag) ?? (await service.getBuddyReq?.().catch(() => null))?.buddyReqs?.find(
+      (item) => String(item.reqTime) === flag || item.friendUid === flag
+    );
+    if (!request) throw new Error("\u597D\u53CB\u8BF7\u6C42\u4E0D\u5B58\u5728\u6216\u5DF2\u8FC7\u671F");
+    await service.approvalFriendRequest({
+      friendUid: request.friendUid,
+      reqTime: String(request.reqTime),
+      accept: approve
     });
-    const result = await Promise.resolve(msgService.sendMsg("0", sendPeer, elements, /* @__PURE__ */ new Map()));
-    if (result && typeof result.result === "number" && result.result !== 0) {
-      this.#cancelPending(tag);
-      throw new Error(result.errMsg || `\u53D1\u9001\u5931\u8D25 (${result.result})`);
-    }
-    const raw = await pending;
-    if (!raw || !raw.msgId) {
-      return { message_id: this.#syntheticId(peer) };
-    }
-    const shortId = this.#ids.register(peer, raw);
-    if (this.#options.reportSelfMessage) {
-      await this.#emitRaw(raw, peer, "message_sent");
-    }
-    return { message_id: shortId };
+    if (approve && remark) service.setBuddyRemark?.(request.friendUid, remark);
+    this.#buddyRequests.delete(flag);
+  }
+  async requestGroup(flag, approve, reason = " ") {
+    const service = this.#groupService ?? this.#session.getGroupService?.();
+    if (!service?.operateSysNotify) throw new Error("QQ \u7FA4\u8BF7\u6C42\u63A5\u53E3\u4E0D\u53EF\u7528");
+    const notify = this.#groupNotifies.get(flag);
+    if (!notify) throw new Error("\u7FA4\u8BF7\u6C42\u4E0D\u5B58\u5728\u6216\u5DF2\u8FC7\u671F");
+    const result = await service.operateSysNotify(false, {
+      operateType: approve ? 1 : 2,
+      targetMsg: {
+        seq: notify.seq,
+        type: notify.type,
+        groupCode: notify.group.groupCode,
+        postscript: reason || " "
+      }
+    });
+    if (result?.result !== 0) throw new Error(result?.errMsg || "\u5904\u7406\u7FA4\u8BF7\u6C42\u5931\u8D25");
+    this.#groupNotifies.delete(flag);
   }
   async recall(shortId) {
     const entry = this.#ids.get(shortId);
@@ -4378,6 +4821,155 @@ var QQAdapter = class {
     } catch {
     }
   }
+  #attachBuddyListener() {
+    const service = this.#session.getBuddyService?.();
+    if (!service?.addKernelBuddyListener) return;
+    this.#buddyService = service;
+    try {
+      this.#buddyListenerId = service.addKernelBuddyListener({
+        onBuddyReqChange: (notify) => {
+          void this.#handleBuddyRequests(notify).catch((error) => this.#log.warn("[onebot] buddy request event failed", error));
+        }
+      });
+    } catch (error) {
+      this.#log.warn("[onebot] unable to attach buddy listener", error);
+    }
+  }
+  #attachGroupListener() {
+    const service = this.#session.getGroupService?.();
+    if (!service?.addKernelGroupListener) return;
+    this.#groupService = service;
+    try {
+      this.#groupListenerId = service.addKernelGroupListener({
+        onGroupNotifiesUpdated: (_doubt, notifies) => {
+          void this.#handleGroupNotifies(notifies).catch((error) => this.#log.warn("[onebot] group notify event failed", error));
+        },
+        onGroupSingleScreenNotifies: (_doubt, _seq, notifies) => {
+          void this.#handleGroupNotifies(notifies).catch((error) => this.#log.warn("[onebot] group notify event failed", error));
+        }
+      });
+    } catch (error) {
+      this.#log.warn("[onebot] unable to attach group listener", error);
+    }
+  }
+  async #handleBuddyRequests(notify) {
+    if (!notify || typeof notify !== "object") return;
+    const record = notify;
+    const requests = Array.isArray(record.buddyReqs) ? record.buddyReqs : [];
+    for (const request of requests) {
+      if (!request?.friendUid || request.isInitiator || request.isDecide) continue;
+      const flag = String(request.reqTime ?? request.friendUid);
+      if (this.#buddyRequests.has(flag)) continue;
+      this.#buddyRequests.set(flag, request);
+      const userId = numberId(await this.resolveUinByUid(request.friendUid));
+      if (!userId) continue;
+      this.#options.onEvent({
+        time: secondsOf(request.reqTime),
+        self_id: numberId(this.#self.uin),
+        post_type: "request",
+        request_type: "friend",
+        user_id: userId,
+        comment: String(request.extWords ?? ""),
+        flag
+      });
+    }
+  }
+  async #handleGroupNotifies(notifies) {
+    if (!Array.isArray(notifies)) return;
+    for (const notify of notifies) {
+      if (!notify || !notify.seq) continue;
+      const key = `${notify.seq}:${notify.type}:${notify.status}`;
+      if (this.#seenNotices.has(key)) continue;
+      this.#seenNotices.add(key);
+      if (this.#seenNotices.size > 5e3) {
+        const first = this.#seenNotices.values().next().value;
+        if (first) this.#seenNotices.delete(first);
+      }
+      this.#groupNotifies.set(String(notify.seq), notify);
+      const groupId = numberId(notify.group?.groupCode);
+      const groupName = notify.group?.groupName ?? "";
+      const targetUin = numberId(await this.resolveUinByUid(notify.user1?.uid ?? ""));
+      const operatorUin = numberId(await this.resolveUinByUid(notify.user2?.uid ?? ""));
+      const time = secondsOf(notify.actionTime);
+      const base = {
+        time,
+        self_id: numberId(this.#self.uin),
+        post_type: "notice",
+        group_id: groupId,
+        user_id: targetUin,
+        operator_id: operatorUin
+      };
+      if ((notify.type === 5 || notify.type === 7) && notify.status === 1) {
+        this.#options.onEvent({
+          time,
+          self_id: numberId(this.#self.uin),
+          post_type: "request",
+          request_type: "group",
+          sub_type: notify.type === 7 ? "add" : "invite",
+          group_id: groupId,
+          user_id: targetUin,
+          comment: String(notify.postscript ?? ""),
+          flag: String(notify.seq)
+        });
+        continue;
+      }
+      if (notify.type === 8 || notify.type === 12 || notify.type === 13) {
+        this.#options.onEvent({
+          ...base,
+          notice_type: "group_admin",
+          sub_type: notify.type === 8 ? "set" : "unset"
+        });
+      } else if (notify.type === 9 || notify.type === 10 || notify.type === 11) {
+        this.#options.onEvent({
+          ...base,
+          notice_type: "group_decrease",
+          sub_type: notify.type === 11 ? "leave" : "kick"
+        });
+      } else if (notify.type === 4 || notify.type === 6) {
+        this.#options.onEvent({
+          ...base,
+          notice_type: "group_increase",
+          sub_type: "approve"
+        });
+      } else if (this.#options.emitRawEvents) {
+        this.#options.onEvent({
+          time,
+          self_id: numberId(this.#self.uin),
+          post_type: "notice",
+          notice_type: "group_notify",
+          group_id: groupId,
+          group_name: groupName,
+          raw: toJsonSafe(notify)
+        });
+      }
+    }
+  }
+  async #sendElements(peer, elements) {
+    const msgService = this.#msgService ?? this.#session.getMsgService?.();
+    if (!msgService) throw new Error("QQ \u6D88\u606F\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
+    const chatType = peer.chatType;
+    const time = String(this.#session.getMSFService?.()?.getServerTime?.() ?? Math.floor(Date.now() / 1e3));
+    const tag = msgService.generateMsgUniqueId?.(chatType, time) ?? `pnt-${Date.now()}-${Math.random()}`;
+    const sendPeer = { ...peer, guildId: tag };
+    const pending = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.#pending.delete(tag);
+        resolve(null);
+      }, 8e3);
+      timer.unref?.();
+      this.#pending.set(tag, { resolve, timer });
+    });
+    const result = await Promise.resolve(msgService.sendMsg("0", sendPeer, elements, /* @__PURE__ */ new Map()));
+    if (result && typeof result.result === "number" && result.result !== 0) {
+      this.#cancelPending(tag);
+      throw new Error(result.errMsg || `\u53D1\u9001\u5931\u8D25 (${result.result})`);
+    }
+    const raw = await pending;
+    if (!raw || !raw.msgId) return { message_id: this.#syntheticId(peer) };
+    const shortId = this.#ids.register(peer, raw);
+    if (this.#options.reportSelfMessage) await this.#emitRaw(raw, peer, "message_sent");
+    return { message_id: shortId };
+  }
   #syntheticId(peer) {
     return this.#ids.registerSynthetic(peer, {
       msgId: `local-${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -4440,9 +5032,42 @@ var QQAdapter = class {
     const shortId = this.#ids.register(peer, message);
     let senderUin = message.senderUin;
     if (!senderUin || senderUin === "0") senderUin = await this.resolveUinByUid(message.senderUid);
+    if (this.#options.emitRawEvents) {
+      this.#options.onEvent({
+        time: secondsOf(message.msgTime),
+        self_id: numberId(this.#self.uin),
+        post_type: "qq_raw",
+        sub_type: postType,
+        raw: toJsonSafe(message)
+      });
+    }
+    const group = message.chatType === ChatType.GROUP;
+    if (group && postType === "message") {
+      const fileElement = (message.elements ?? []).find((element) => element.fileElement)?.fileElement;
+      if (fileElement) {
+        const uploadKey = `group_upload:${message.peerUid}:${message.msgId}`;
+        if (!this.#seenNotices.has(uploadKey)) {
+          this.#seenNotices.add(uploadKey);
+          this.#options.onEvent({
+            time: secondsOf(message.msgTime),
+            self_id: numberId(this.#self.uin),
+            post_type: "notice",
+            notice_type: "group_upload",
+            group_id: numberId(message.peerUin || message.peerUid),
+            user_id: numberId(senderUin),
+            file: {
+              id: fileElement.fileUuid ?? "",
+              name: fileElement.fileName ?? "",
+              size: Number(fileElement.fileSize ?? 0),
+              busid: 0,
+              ...fileElement.filePath ? { path: fileElement.filePath } : {}
+            }
+          });
+        }
+      }
+    }
     const segments = await this.#convertElements(message, peer);
     const rawMessage = encodeCQ(segments);
-    const group = message.chatType === ChatType.GROUP;
     const event = {
       time: Number(message.msgTime) || Math.floor(Date.now() / 1e3),
       self_id: numberId(this.#self.uin),
@@ -4468,7 +5093,9 @@ var QQAdapter = class {
   }
   async #convertElements(message, peer) {
     const segments = [];
-    for (const element of message.elements ?? []) {
+    for (const rawElement of message.elements ?? []) {
+      const element = rawElement;
+      let handled = true;
       if (element.textElement) {
         const atType = element.textElement.atType ?? AtType.UNKNOWN;
         if (atType === AtType.UNKNOWN) {
@@ -4484,6 +5111,16 @@ var QQAdapter = class {
         }
       } else if (element.faceElement) {
         segments.push({ type: "face", data: { id: String(element.faceElement.faceIndex ?? 0) } });
+      } else if (element.marketFaceElement) {
+        segments.push({
+          type: "mface",
+          data: {
+            emoji_package_id: String(element.marketFaceElement.emojiPackageId ?? ""),
+            emoji_id: String(element.marketFaceElement.emojiId ?? ""),
+            key: String(element.marketFaceElement.key ?? ""),
+            summary: element.marketFaceElement.faceName ?? "[\u5546\u57CE\u8868\u60C5]"
+          }
+        });
       } else if (element.picElement) {
         segments.push({
           type: "image",
@@ -4500,7 +5137,8 @@ var QQAdapter = class {
           data: {
             file: element.fileElement.fileName ?? "",
             file_size: Number(element.fileElement.fileSize ?? 0),
-            ...element.fileElement.filePath ? { path: element.fileElement.filePath } : {}
+            ...element.fileElement.filePath ? { path: element.fileElement.filePath } : {},
+            ...element.fileElement.fileUuid ? { file_id: element.fileElement.fileUuid } : {}
           }
         });
       } else if (element.pttElement) {
@@ -4522,12 +5160,36 @@ var QQAdapter = class {
       } else if (element.replyElement) {
         const rawId = element.replyElement.replayMsgId ?? "";
         const reply = rawId ? this.#ids.byRaw(peer, rawId) : void 0;
-        segments.push({
-          type: "reply",
-          data: { id: reply?.shortId ?? 0, seq: reply?.shortId ?? 0 }
-        });
+        segments.push({ type: "reply", data: { id: reply?.shortId ?? 0, seq: reply?.shortId ?? 0 } });
       } else if (element.arkElement?.bytesData) {
         segments.push({ type: "json", data: { data: element.arkElement.bytesData } });
+      } else if (element.multiForwardMsgElement) {
+        segments.push({
+          type: "forward",
+          data: {
+            id: message.msgId,
+            res_id: String(element.multiForwardMsgElement.resId ?? ""),
+            summary: element.multiForwardMsgElement.fileName ?? ""
+          }
+        });
+      } else if (element.giphyElement) {
+        segments.push({
+          type: "gif",
+          data: {
+            id: String(element.giphyElement.id ?? ""),
+            width: Number(element.giphyElement.width ?? 0),
+            height: Number(element.giphyElement.height ?? 0)
+          }
+        });
+      } else if (element.markdownElement) {
+        segments.push({ type: "markdown", data: { content: String(element.markdownElement.content ?? "") } });
+      } else if (element.grayTipElement || element.inlineKeyboardElement) {
+        handled = false;
+      } else {
+        handled = false;
+      }
+      if (!handled) {
+        segments.push({ type: "qq", data: { element: toJsonSafe(element) } });
       }
     }
     return segments.length ? segments : [{ type: "text", data: { text: "[\u6682\u4E0D\u652F\u6301\u7684\u6D88\u606F\u7C7B\u578B]" } }];
@@ -4629,11 +5291,41 @@ var QQAdapter = class {
           });
           break;
         }
-        case "image":
+        case "image": {
+          const msgService = this.#msgService ?? this.#session.getMsgService?.();
+          if (!msgService) throw new Error("QQ \u6D88\u606F\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
+          elements.push(await buildImageElement({
+            msgService,
+            tempDir: this.#options.tempDir,
+            logger: this.#log
+          }, segment.data));
+          break;
+        }
+        case "file": {
+          const msgService = this.#msgService ?? this.#session.getMsgService?.();
+          if (!msgService) throw new Error("QQ \u6D88\u606F\u670D\u52A1\u5C1A\u672A\u5C31\u7EEA");
+          elements.push(await buildFileElement({
+            msgService,
+            tempDir: this.#options.tempDir,
+            logger: this.#log
+          }, segment.data));
+          break;
+        }
+        case "mface":
+          elements.push(buildMarketFaceElement(segment.data));
+          break;
+        case "qq": {
+          const raw = reviveJson(segment.data.element ?? segment.data);
+          if (!raw || typeof raw !== "object" || typeof raw.elementType !== "number") {
+            throw new Error("qq \u6D88\u606F\u6BB5\u9700\u8981 element \u539F\u59CB QQ \u5143\u7D20\u5BF9\u8C61");
+          }
+          elements.push(raw);
+          break;
+        }
         case "record":
         case "video":
-        case "file":
-          throw new Error(`\u6682\u4E0D\u652F\u6301\u53D1\u9001 ${segment.type} \u6D88\u606F`);
+        case "forward":
+          throw new Error(`\u6807\u51C6 ${segment.type} \u53D1\u9001\u5C1A\u672A\u5B9E\u73B0\uFF1B\u53EF\u4F7F\u7528 qq \u6D88\u606F\u6BB5\u900F\u4F20\u539F\u59CB\u5143\u7D20\uFF0C\u6216\u901A\u8FC7 qq_call \u4E0A\u4F20\u540E\u53D1\u9001`);
         default:
           throw new Error(`\u4E0D\u652F\u6301\u7684 OneBot \u6D88\u606F\u6BB5: ${segment.type}`);
       }
@@ -5172,15 +5864,17 @@ function registerActions(core, context, logger) {
       }
     };
   });
-  core.registerAction("can_send_image", () => ({ yes: false }));
+  core.registerAction("can_send_image", () => ({ yes: context.getAdapter() !== null }));
   core.registerAction("can_send_record", () => ({ yes: false }));
+  const resolvePeer = async (params, forcedChatType) => {
+    const adapter = requireAdapter(context);
+    const chatType = forcedChatType ?? (params.message_type === "group" || params.group_id !== void 0 && params.user_id === void 0 ? 2 : 1);
+    const peerUid = chatType === 2 ? idText(params.group_id, "group_id") : await adapter.resolveUidByUin(idText(params.user_id, "user_id"));
+    return { chatType, peerUid, guildId: "" };
+  };
   const send = async (params, chatType) => {
     const adapter = requireAdapter(context);
-    const peerUid = chatType === 2 ? idText(params.group_id, "group_id") : await adapter.resolveUidByUin(idText(params.user_id, "user_id"));
-    return adapter.sendMessage(
-      { chatType, peerUid, guildId: "" },
-      messageSegments(params)
-    );
+    return adapter.sendMessage(await resolvePeer(params, chatType), messageSegments(params));
   };
   core.registerAction("send_private_msg", (params) => send(params, 1));
   core.registerAction("send_group_msg", (params) => send(params, 2));
@@ -5262,6 +5956,57 @@ function registerActions(core, context, logger) {
       text(params.group_name, "group_name")
     );
     return null;
+  });
+  core.registerAction("get_group_info", async (params) => {
+    return requireAdapter(context).getGroupInfo(idText(params.group_id, "group_id"));
+  });
+  core.registerAction("set_group_admin", async (params) => {
+    await requireAdapter(context).setGroupAdmin(
+      idText(params.group_id, "group_id"),
+      idText(params.user_id, "user_id"),
+      booleanValue(params.enable, true)
+    );
+    return null;
+  });
+  core.registerAction("set_group_leave", async (params) => {
+    await requireAdapter(context).leaveGroup(
+      idText(params.group_id, "group_id"),
+      booleanValue(params.is_dismiss, false)
+    );
+    return null;
+  });
+  core.registerAction("set_friend_add_request", async (params) => {
+    await requireAdapter(context).requestFriend(
+      idText(params.flag, "flag"),
+      booleanValue(params.approve, true),
+      typeof params.remark === "string" ? params.remark : void 0
+    );
+    return null;
+  });
+  core.registerAction("set_group_add_request", async (params) => {
+    await requireAdapter(context).requestGroup(
+      idText(params.flag, "flag"),
+      booleanValue(params.approve, true),
+      typeof params.reason === "string" ? params.reason : " "
+    );
+    return null;
+  });
+  core.registerAction("qq_send_raw_msg", async (params) => {
+    const adapter = requireAdapter(context);
+    const elements = Array.isArray(params.elements) ? params.elements : [];
+    return adapter.sendRawMessage(await resolvePeer(params), elements);
+  });
+  core.registerAction("qq_call", async (params) => {
+    const adapter = requireAdapter(context);
+    const args = Array.isArray(params.args) ? params.args : [];
+    return adapter.callQQService(
+      text(params.service, "service"),
+      text(params.method, "method"),
+      args
+    );
+  });
+  core.registerAction("qq_services", () => {
+    return requireAdapter(context).listQQServices();
   });
   logger.info(`[onebot] registered ${core.getStatus().actions} actions`);
 }
@@ -5516,8 +6261,8 @@ var WsServerTransport = class {
         return;
       }
       wss.handleUpgrade(req, socket, head, (ws) => {
-        const path2 = url.pathname.replace(/\/+$/, "") || "/";
-        const eventClient = path2 !== "/api";
+        const path3 = url.pathname.replace(/\/+$/, "") || "/";
+        const eventClient = path3 !== "/api";
         this.#clients.set(ws, { eventClient, remote: req.socket.remoteAddress ?? "" });
         ws.on("message", (data) => void this.#onMessage(ws, data).catch((error) => {
           logSafe(this.logger, "[onebot][ws] message failed", error);
@@ -5724,7 +6469,7 @@ var ReverseWsTransport = class {
 };
 
 // examples/plugins/onebotv11/src/onebot/reverse-http.ts
-var import_node_crypto = require("node:crypto");
+var import_node_crypto2 = require("node:crypto");
 var ReverseHttpTransport = class {
   constructor(config, token, core, logger) {
     this.config = config;
@@ -5758,7 +6503,7 @@ var ReverseHttpTransport = class {
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     if (this.core.self) headers["X-Self-ID"] = String(this.core.self.user_id);
     if (this.config.secret) {
-      headers["X-Signature"] = `sha1=${(0, import_node_crypto.createHmac)("sha1", this.config.secret).update(body).digest("hex")}`;
+      headers["X-Signature"] = `sha1=${(0, import_node_crypto2.createHmac)("sha1", this.config.secret).update(body).digest("hex")}`;
     }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 1e4);
@@ -5795,7 +6540,7 @@ var ReverseHttpTransport = class {
 // examples/plugins/onebotv11/src/main.ts
 function readHostInfo(ctx) {
   try {
-    return JSON.parse(import_node_fs.default.readFileSync(import_node_path.default.join(ctx.paths.app, "pacntqq", "host.json"), "utf8"));
+    return JSON.parse(import_node_fs3.default.readFileSync(import_node_path2.default.join(ctx.paths.app, "pacntqq", "host.json"), "utf8"));
   } catch {
     return {};
   }
@@ -5884,7 +6629,8 @@ var OneBotPlugin = class {
     this.#core.setHeartbeatInterval(next.heartbeatInterval);
     this.#adapter?.setRuntimeOptions({
       reportSelfMessage: next.reportSelfMessage,
-      messageFormat: next.messageFormat
+      messageFormat: next.messageFormat,
+      emitRawEvents: next.emitRawEvents
     });
     await this.#startTransports();
     this.#ctx.log.info("[onebot] configuration saved and transports reloaded");
@@ -5933,6 +6679,8 @@ var OneBotPlugin = class {
     const adapter = new QQAdapter(session, self, this.#ctx.log, {
       reportSelfMessage: this.#config.reportSelfMessage,
       messageFormat: this.#config.messageFormat,
+      emitRawEvents: this.#config.emitRawEvents,
+      tempDir: import_node_path2.default.join(this.#ctx.paths.data, "tmp"),
       onEvent: (event) => {
         void this.#core.emitEvent(event);
       },

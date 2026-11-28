@@ -135,7 +135,7 @@ async function loadConfig(view) {
     checkbox("reverse-ws-enabled", config.reverseWs?.enabled);
     checkbox("reverse-http-enabled", config.reverseHttp?.enabled);
     checkbox("report-self", config.reportSelfMessage);
-    set("token", config.accessToken);
+    checkbox("emit-raw-events", config.emitRawEvents);
   } catch (error) {
     setMessage(view, `\u8BFB\u53D6\u914D\u7F6E\u5931\u8D25\uFF1A${error instanceof Error ? error.message : String(error)}`, true);
   }
@@ -170,7 +170,8 @@ async function saveConfig(view, button) {
       reverseWs: { ...base.reverseWs ?? {}, enabled: checked("reverse-ws-enabled"), url: value("reverse-ws-url") || "ws://127.0.0.1:8080/onebot/v11/ws" },
       reverseHttp: { ...base.reverseHttp ?? {}, enabled: checked("reverse-http-enabled"), url: value("reverse-http-url") || "http://127.0.0.1:8080/onebot/v11", secret: value("reverse-http-secret") },
       heartbeatInterval: heartbeat(),
-      reportSelfMessage: checked("report-self")
+      reportSelfMessage: checked("report-self"),
+      emitRawEvents: checked("emit-raw-events")
     };
     await ctxRef.ipc.invoke("config.apply", payload);
     const status = await ctxRef.ipc.invoke("status");
@@ -243,6 +244,7 @@ function renderPage(view) {
         <label class="pnt-field">\u53CD\u5411 HTTP Secret\uFF08HMAC-SHA1\uFF0C\u53EF\u7559\u7A7A\uFF09<input data-role="reverse-http-secret" type="password" autocomplete="new-password"></label>
         <label class="pnt-field">\u5FC3\u8DF3\u95F4\u9694 (ms) <input data-role="heartbeat" type="number" min="1000" max="3600000"></label>
         <label class="pnt-field inline"><input data-role="report-self" type="checkbox"> \u4E0A\u62A5\u673A\u5668\u4EBA\u81EA\u5DF1\u53D1\u9001\u7684\u6D88\u606F</label>
+        <label class="pnt-field inline"><input data-role="emit-raw-events" type="checkbox"> \u989D\u5916\u4E0A\u62A5\u539F\u59CB QQ \u6D88\u606F\u4E8B\u4EF6\uFF08qq_raw\uFF09</label>
       </div>
       <div class="pnt-actions">
         <button class="pnt-btn" data-action="save">\u4FDD\u5B58\u5E76\u91CD\u8F7D</button>

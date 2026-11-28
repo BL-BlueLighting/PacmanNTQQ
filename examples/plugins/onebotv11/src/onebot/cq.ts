@@ -24,6 +24,7 @@ export function encodeCQ(segments: Segment[]): string {
     if (segment.type === "text") {
       return escapeCQText(String(segment.data.text ?? ""));
     }
+    if (segment.type === "qq") return "[CQ:qq]";
     const values = Object.entries(segment.data)
       .filter(([, value]) => value !== undefined && value !== null && value !== "")
       .map(([key, value]) => `${key}=${escapeCQText(String(value))}`)

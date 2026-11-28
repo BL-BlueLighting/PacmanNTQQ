@@ -180,7 +180,7 @@ async function loadConfig(view: HTMLElement): Promise<void> {
     checkbox("reverse-ws-enabled", config.reverseWs?.enabled);
     checkbox("reverse-http-enabled", config.reverseHttp?.enabled);
     checkbox("report-self", config.reportSelfMessage);
-    set("token", config.accessToken);
+    checkbox("emit-raw-events", config.emitRawEvents);
   } catch (error) {
     setMessage(view, `读取配置失败：${error instanceof Error ? error.message : String(error)}`, true);
   }
@@ -218,6 +218,7 @@ async function saveConfig(view: HTMLElement, button: HTMLButtonElement): Promise
       reverseHttp: { ...(base.reverseHttp ?? {}), enabled: checked("reverse-http-enabled"), url: value("reverse-http-url") || "http://127.0.0.1:8080/onebot/v11", secret: value("reverse-http-secret") },
       heartbeatInterval: heartbeat(),
       reportSelfMessage: checked("report-self"),
+      emitRawEvents: checked("emit-raw-events"),
     };
     await ctxRef.ipc.invoke("config.apply", payload);
     const status = await ctxRef.ipc.invoke("status") as StatusLike;
@@ -291,6 +292,7 @@ function renderPage(view: HTMLElement): void {
         <label class="pnt-field">反向 HTTP Secret（HMAC-SHA1，可留空）<input data-role="reverse-http-secret" type="password" autocomplete="new-password"></label>
         <label class="pnt-field">心跳间隔 (ms) <input data-role="heartbeat" type="number" min="1000" max="3600000"></label>
         <label class="pnt-field inline"><input data-role="report-self" type="checkbox"> 上报机器人自己发送的消息</label>
+        <label class="pnt-field inline"><input data-role="emit-raw-events" type="checkbox"> 额外上报原始 QQ 消息事件（qq_raw）</label>
       </div>
       <div class="pnt-actions">
         <button class="pnt-btn" data-action="save">保存并重载</button>

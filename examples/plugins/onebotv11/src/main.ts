@@ -106,6 +106,7 @@ class OneBotPlugin {
     this.#adapter?.setRuntimeOptions({
       reportSelfMessage: next.reportSelfMessage,
       messageFormat: next.messageFormat,
+      emitRawEvents: next.emitRawEvents,
     });
     await this.#startTransports();
     this.#ctx.log.info("[onebot] configuration saved and transports reloaded");
@@ -154,6 +155,8 @@ class OneBotPlugin {
     const adapter = new QQAdapter(session, self, this.#ctx.log, {
       reportSelfMessage: this.#config.reportSelfMessage,
       messageFormat: this.#config.messageFormat,
+      emitRawEvents: this.#config.emitRawEvents,
+      tempDir: path.join(this.#ctx.paths.data, "tmp"),
       onEvent: (event) => { void this.#core.emitEvent(event); },
       onOffline: (reason) => this.#onOffline(reason),
     });
