@@ -35,7 +35,9 @@ describe("QQSessionCapture", () => {
       NodeIKernelLoginService: { get: () => loginService },
       NodeIQQNTWrapperSession: { create: () => fakeSession },
     };
-    const fakeOriginalDlopen = ((module: any) => {
+    const originalArgCounts: number[] = [];
+    const fakeOriginalDlopen = ((module: any, _filename: string, ...rest: unknown[]) => {
+      originalArgCounts.push(2 + rest.length);
       module.exports = fakeWrapperApi;
     }) as unknown as typeof process.dlopen;
     process.dlopen = fakeOriginalDlopen;
@@ -50,8 +52,14 @@ describe("QQSessionCapture", () => {
 
     try {
       capture.start();
+      // Electron loads major.node with only two arguments. The wrapper must
+      // not append an explicit undefined flags argument.
+      const majorModule = { exports: {} as any };
+      (process.dlopen as any)(majorModule, "/tmp/major.node");
+      expect(originalArgCounts[0]).toBe(2);
       const moduleObject = { exports: {} as any };
-      (process.dlopen as any)(moduleObject, "/tmp/test-wrapper.node", 0);
+      (process.dlopen as any)(moduleObject, "/tmp/test-wrapper.node");
+      expect(originalArgCounts[1]).toBe(2);
       const exported = moduleObject.exports;
       expect(exported.NodeIQQNTWrapperSession).toBeTruthy();
       const sessionProxy = exported.NodeIQQNTWrapperSession.create();

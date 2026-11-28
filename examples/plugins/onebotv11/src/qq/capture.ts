@@ -71,11 +71,16 @@ export class QQSessionCapture {
     const original = process.dlopen;
     this.#originalDlopen = original;
     const capture = this;
-    process.dlopen = function patchedDlopen(module: NodeJS.Module, filename: string, flags: number) {
-      const result = Reflect.apply(original, process, [module, filename, flags]);
-      if (!capture.#captured && /wrapper\.node$/i.test(String(filename))) {
+    process.dlopen = function patchedDlopen(this: NodeJS.Process, ...args: unknown[]) {
+      // Electron/Node call this with either 2 or 3 arguments. Preserve the
+      // exact arity and `this`: passing an explicit undefined flags value can
+      // make Electron reject the call with "invalid dlopen mode".
+      const result = Reflect.apply(original, this, args);
+      const module = args[0] as NodeModule | undefined;
+      const filename = String(args[1] ?? "");
+      if (!capture.#captured && module && /wrapper\.node$/i.test(filename)) {
         capture.#captured = true;
-        capture.#wrapperPath = String(filename);
+        capture.#wrapperPath = filename;
         process.dlopen = original;
         capture.#logger.info(`[onebot] captured QQ wrapper: ${filename}`);
         try {

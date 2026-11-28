@@ -1,0 +1,82 @@
+not mini app. 
+version_config_filename :/home/BlueLighting/.local/share/pacmanntqq/qq-home/.config/QQ/versions/config.json
+app_package_filename :/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/package.json
+config_build_id :51728
+config_base_version :3.2.32-51728
+config_current_version :3.2.32-51728
+app_build_version :51728
+version_config_filename :/home/BlueLighting/.local/share/pacmanntqq/qq-home/.config/QQ/versions/config.json
+app_package_filename :/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/package.json
+config_build_id :51728
+config_base_version :3.2.32-51728
+config_current_version :3.2.32-51728
+app_build_version :51728
+[preload] succeeded. /home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node
+version_config_filename :/home/BlueLighting/.local/share/pacmanntqq/qq-home/.config/QQ/versions/config.json
+app_package_filename :/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/package.json
+config_build_id :51728
+config_base_version :3.2.32-51728
+config_current_version :3.2.32-51728
+app_build_version :51728
+[preload] succeeded. /home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node
+resourcesPath: /home/BlueLighting/.local/share/pacmanntqq/qq/resources
+[PacmanNTQQ][onebotv11] [onebot] registered 20 actions
+[PacmanNTQQ][onebotv11] [onebot] plugin loaded; waiting for QQ login
+[PacmanNTQQ][loader] Loaded plugin onebotv11@1.0.0
+[PacmanNTQQ][loader] Starting QQ entrypoint: ./application.asar/app_launcher/index.js
+[PacmanNTQQ][loader] Starting QQ entrypoint: ./application.asar/app_launcher/index.js
+not mini app. 
+version_config_filename :/home/BlueLighting/.local/share/pacmanntqq/qq-home/.config/QQ/versions/config.json
+app_package_filename :/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/package.json
+config_build_id :51728
+config_base_version :3.2.32-51728
+config_current_version :3.2.32-51728
+app_build_version :51728
+version_config_filename :/home/BlueLighting/.local/share/pacmanntqq/qq-home/.config/QQ/versions/config.json
+version_config_filename :/home/BlueLighting/.local/share/pacmanntqq/qq-home/.config/QQ/versions/config.json
+app_package_filename :/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/package.json
+app_package_filename :/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/package.json
+config_build_id :51728
+config_base_version :3.2.32-51728
+config_current_version :3.2.32-51728
+app_build_version :51728
+config_build_id :51728
+config_base_version :3.2.32-51728
+config_current_version :3.2.32-51728
+app_build_version :51728
+[preload] succeeded. /home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node
+[preload] succeeded. /home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node
+PacmanNTQQ: launched managed QQ (version 3.2.32-51728, pid 118622).
+resourcesPath: /home/BlueLighting/.local/share/pacmanntqq/qq/resources
+[PacmanNTQQ][onebotv11] [onebot] registered 20 actions
+[PacmanNTQQ][onebotv11] [onebot] plugin loaded; waiting for QQ login
+[PacmanNTQQ][loader] Loaded plugin onebotv11@1.0.0
+[PacmanNTQQ][loader] Starting QQ entrypoint: ./application.asar/app_launcher/index.js
+[PacmanNTQQ][loader] PacmanNTQQ loader failed; falling back to the original QQ entrypoint: Error: /home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node: 无效的 dlopen() 模式: 无效的参数
+    at process.func (node:electron/js2c/node_init:2:3025)
+    at process.patchedDlopen [as dlopen] (/home/BlueLighting/.local/share/pacmanntqq/plugins/onebotv11/examples/plugins/onebotv11/dist/main.cjs:4774:30)
+    at Module._extensions..node (node:internal/modules/cjs/loader:1929:18)
+    at Object.func [as .node] (node:electron/js2c/node_init:2:3025)
+    at Module.load (node:internal/modules/cjs/loader:1488:32)
+    at Module._load (node:internal/modules/cjs/loader:1307:12)
+    at l._load (node:electron/js2c/node_init:2:19342)
+    at Module.patchedLoad [as _load] (/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/pacntqq/loader/main.cjs:718:25)
+    at TracingChannel.traceSync (node:diagnostics_channel:328:14)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:252:24)
+[PacmanNTQQ][loader] Starting QQ entrypoint: ./application.asar/app_launcher/index.js
+[PacmanNTQQ][loader] Unable to start QQ at all: Error: /home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node: 无效的 dlopen() 模式: 无效的参数
+    at process.func (node:electron/js2c/node_init:2:3025)
+    at process.patchedDlopen [as dlopen] (/home/BlueLighting/.local/share/pacmanntqq/plugins/onebotv11/examples/plugins/onebotv11/dist/main.cjs:4774:30)
+    at Module._extensions..node (node:internal/modules/cjs/loader:1929:18)
+    at Object.func [as .node] (node:electron/js2c/node_init:2:3025)
+    at Module.load (node:internal/modules/cjs/loader:1488:32)
+    at Module._load (node:internal/modules/cjs/loader:1307:12)
+    at l._load (node:electron/js2c/node_init:2:19342)
+    at Module.patchedLoad [as _load] (/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/pacntqq/loader/main.cjs:718:25)
+    at TracingChannel.traceSync (node:diagnostics_channel:328:14)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:252:24)
+[1m[47m[31mPacmanNTQQ 启动失败
+[30m/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node: 无效的 dlopen() 模式: 无效的参数
+
+/home/BlueLighting/.local/share/pacmanntqq/qq/resources/app/major.node: 无效的 dlopen() 模式: 无效的参数
+[0m

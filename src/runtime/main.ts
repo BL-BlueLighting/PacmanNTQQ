@@ -21,6 +21,7 @@ import { writeJsonAtomic } from "../core/util.js";
 
 const logger = createLogger("loader");
 const nodeRequire = createRequire(__filename);
+const pristineDlopen = process.dlopen;
 let launched = false;
 let loginTriggered = false;
 
@@ -318,6 +319,13 @@ function main(): void {
     startLoader();
   } catch (error) {
     logger.error("PacmanNTQQ loader failed; falling back to the original QQ entrypoint:", error);
+    // A plugin may have wrapped process.dlopen before failing. Restore the
+    // pristine implementation so the fallback can still load QQ's major.node.
+    try {
+      process.dlopen = pristineDlopen;
+    } catch {
+      // Ignore read-only/non-standard process objects.
+    }
     try {
       const loaded = loadRuntime();
       launchOriginal(loaded.host);

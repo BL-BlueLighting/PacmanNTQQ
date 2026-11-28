@@ -448,7 +448,10 @@ export async function updatePlugin(
   let targetCommit: string | null = null;
 
   if (entry?.Ref) {
-    targetCommit = await resolveCommit(repoDir, entry.Ref);
+    // A branch ref such as "main" must be resolved against the freshly
+    // fetched remote, not the stale local branch created at install time.
+    targetCommit = await resolveCommit(repoDir, `origin/${entry.Ref}`)
+      ?? await resolveCommit(repoDir, entry.Ref);
     if (!targetCommit) {
       throw new PacmanError(`Index ref "${entry.Ref}" does not exist for plugin "${slug}".`);
     }

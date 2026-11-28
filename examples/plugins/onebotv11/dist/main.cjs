@@ -4770,11 +4770,13 @@ var QQSessionCapture = class {
     const original = process.dlopen;
     this.#originalDlopen = original;
     const capture = this;
-    process.dlopen = function patchedDlopen(module2, filename, flags) {
-      const result = Reflect.apply(original, process, [module2, filename, flags]);
-      if (!capture.#captured && /wrapper\.node$/i.test(String(filename))) {
+    process.dlopen = function patchedDlopen(...args) {
+      const result = Reflect.apply(original, this, args);
+      const module2 = args[0];
+      const filename = String(args[1] ?? "");
+      if (!capture.#captured && module2 && /wrapper\.node$/i.test(filename)) {
         capture.#captured = true;
-        capture.#wrapperPath = String(filename);
+        capture.#wrapperPath = filename;
         process.dlopen = original;
         capture.#logger.info(`[onebot] captured QQ wrapper: ${filename}`);
         try {
