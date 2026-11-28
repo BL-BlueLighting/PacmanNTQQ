@@ -18,6 +18,6 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.mjs", "types/**/*.d.ts"],
+  "include": ["src/**/*.ts", "tests/**/*.ts", "examples/plugins/onebotv11/src/**/*.ts", "scripts/**/*.mjs", "types/**/*.d.ts"],
   "exclude": ["node_modules", "dist"]
 }

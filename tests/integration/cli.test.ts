@@ -67,24 +67,24 @@ describe.skipIf(!hasCompiler)("pacntqq CLI lifecycle", () => {
   });
 
   it("searches the bundled index and installs disabled by default", () => {
-    const search = runCli(root, ["search", "hello"], { home });
+    const search = runCli(root, ["search", "onebot"], { home });
     assertCliOk(search, "search");
-    expect(search.stdout).toContain("pacman-hello");
+    expect(search.stdout).toContain("onebotv11");
 
-    const install = runCli(root, ["install", "pacman-hello", "--yes"], { home });
+    const install = runCli(root, ["install", "onebotv11", "--yes"], { home });
     assertCliOk(install, "install");
     expect(install.stdout).toContain("disabled");
     const state = readJson<State>(path.join(root, "state.json"));
-    expect(state.plugins["pacman-hello"]?.enabled).toBe(false);
-    expect(fs.existsSync(path.join(root, "plugins", "pacman-hello", ".git"))).toBe(true);
+    expect(state.plugins["onebotv11"]?.enabled).toBe(false);
+    expect(fs.existsSync(path.join(root, "plugins", "onebotv11", ".git"))).toBe(true);
 
-    const enable = runCli(root, ["enable", "pacman-hello"], { home });
+    const enable = runCli(root, ["enable", "onebotv11"], { home });
     assertCliOk(enable, "enable");
-    expect(readJson<State>(path.join(root, "state.json")).plugins["pacman-hello"]?.enabled).toBe(true);
+    expect(readJson<State>(path.join(root, "state.json")).plugins["onebotv11"]?.enabled).toBe(true);
 
-    const disable = runCli(root, ["disable", "pacman-hello"], { home });
+    const disable = runCli(root, ["disable", "onebotv11"], { home });
     assertCliOk(disable, "disable");
-    expect(readJson<State>(path.join(root, "state.json")).plugins["pacman-hello"]?.enabled).toBe(false);
+    expect(readJson<State>(path.join(root, "state.json")).plugins["onebotv11"]?.enabled).toBe(false);
   }, 60_000);
 
   it("passes the doctor checks", () => {

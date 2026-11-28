@@ -100,6 +100,20 @@ describe("configuration and launch hardening", () => {
     expect(config.launch.env).toEqual({ SAFE: "1" });
   });
 
+  it("points the default official source at this repository", () => {
+    const location = defaultConfig().sources[0]?.location ?? "";
+    expect(location).toContain("BL-BlueLighting/PacmanNTQQ");
+    expect(location).toMatch(/plugins\.json$/);
+  });
+
+  it("migrates legacy builtin official sources to the repository URL", () => {
+    const config = normalizeConfig({
+      schemaVersion: 1,
+      sources: [{ id: "official", name: "Official", location: "builtin" }],
+    });
+    expect(config.sources[0]?.location).toContain("BL-BlueLighting/PacmanNTQQ");
+  });
+
   it("strips debug flags from QQ arguments", () => {
     const args = sanitizeLaunchArgs(
       [

@@ -8,6 +8,8 @@ export const HOST_CONFIG_FILE_NAME = "host.json";
 export const RUNTIME_CONFIG_FILE_NAME = "runtime.json";
 export const PRIVACY_LOCK_FILE_NAME = "privacy-lock.json";
 export const DEFAULT_SCHEME = "pacntqq";
+export const OFFICIAL_INDEX_URL =
+  "https://raw.githubusercontent.com/BL-BlueLighting/PacmanNTQQ/main/plugins.json";
 export const EXIT_PRIVACY_VIOLATION = 86;
 export const EXIT_MONITOR_FAILED = 87;
 

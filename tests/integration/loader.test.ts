@@ -6,6 +6,7 @@ import {
   assertCliOk,
   makeFakeHome,
   makeFakeQQ,
+  examplePluginDir,
   projectRoot,
   readJson,
   runCli,
@@ -65,7 +66,7 @@ try {
 
   beforeAll(() => {
     assertCliOk(runCli(root, ["init", "--qq", fakeQQ.root, "--yes"], { home }), "init");
-    assertCliOk(runCli(root, ["install", "pacman-hello", "--yes"], { home }), "install");
+    assertCliOk(runCli(root, ["install", examplePluginDir, "--yes"], { home }), "install");
     assertCliOk(runCli(root, ["enable", "pacman-hello"], { home }), "enable");
 
     // Replace the hosted binary with a Node+Electron mock launcher.

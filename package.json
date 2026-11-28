@@ -36,7 +36,8 @@
     "linux"
   ],
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/build.mjs && node scripts/build-onebot-plugin.mjs",
+    "build:plugin": "node scripts/build-onebot-plugin.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && vitest run",
     "test:unit": "vitest run tests/unit",
@@ -46,11 +47,13 @@
   "devDependencies": {
     "@types/jsdom": "^30.0.0",
     "@types/node": "^24.10.1",
+    "@types/ws": "^8.18.2",
     "commander": "^14.0.2",
     "esbuild": "^0.27.1",
     "jsdom": "^31.0.1",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
-    "vitest": "^4.0.15"
+    "vitest": "^4.0.15",
+    "ws": "^8.23.1"
   }
 }

@@ -1,0 +1,13 @@
+{
+  "name": "pacmanntqq-plugin-onebotv11",
+  "private": true,
+  "version": "1.0.0",
+  "description": "OneBot v11 transport/API plugin for PacmanNTQQ",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../../scripts/build-onebot-plugin.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

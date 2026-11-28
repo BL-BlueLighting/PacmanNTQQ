@@ -19,13 +19,15 @@ PacmanNTQQ 在 LiteLoaderQQNT 的架构思路上重新设计：把 QQ 复制到�
   `XDG_DATA_HOME`、`XDG_STATE_HOME`、临时目录和 Electron profile。
 - **Git 包管理器 `pacntqq`**：`sync / search / install / update / remove`，每个插件都是一个带
   commit 记录的 Git 工作区；本地目录会做 Git 快照。
-- **可配置插件源**：仓库根目录的 `plugins.json` 是内置源，也可以添加任意 `plugins.json` URL
-  或本地路径；后添加的源覆盖同名插件。
+- **可配置插件源**：默认内置源为本仓库的 `plugins.json`（GitHub raw），也可以添加任意
+  `plugins.json` URL 或本地路径；后添加的源覆盖同名插件。
 - **插件默认禁用**：安装、更新都不会执行插件代码；只有 `pacntqq enable` 后的下一次启动才加载。
 - **完整 TypeScript 插件 API**：main（Node/Electron 全权限）、preload、renderer（QQ 主世界 DOM）
   三层上下文，支持任意注入与页面创建。
 - **隐私守卫与自动禁用**：原生 `LD_PRELOAD` 守卫拦截并上报 QQ 对真实用户目录的读取；检测到
   越界读取时，PacmanNTQQ 立即禁用本次会话的插件、持久化隐私锁并提示用户，默认退出 QQ。
+- **OneBot v11 插件**：内置 `onebotv11` 插件，在 QQ 设置页添加 PacmanNTQQ navtab，并提供 HTTP /
+  WebSocket 的正向、反向连接、认证 Key 与常用机器人 API。
 
 ## 环境要求
 
@@ -54,16 +56,20 @@ pacntqq init --qq /opt/QQ
 pacntqq doctor
 ```
 
-安装并启用示例插件：
+安装并启用 OneBot v11 插件：
 
 ```bash
 pacntqq search
-pacntqq install pacman-hello --yes
-pacntqq enable pacman-hello
+pacntqq install onebotv11 --yes
+pacntqq enable onebotv11
 pacntqq run
 ```
 
-首次启动是全新的 QQ 数据目录，需要重新登录。日常 QQ 仍可照常从系统菜单启动，两者互不影响。
+首次启动是全新的 QQ 数据目录，需要重新登录。登录后打开 QQ 设置，左侧会出现 **PacmanNTQQ**：
+页面会显示 PacmanNTQQ/QQ/OneBot 运行状态，并可配置 HTTP、WebSocket、反向连接和认证 Key。默认
+HTTP API 为 `http://127.0.0.1:3000`，WebSocket 为 `ws://127.0.0.1:3001`。
+
+日常 QQ 仍可照常从系统菜单启动，两者互不影响。
 
 ## 常用命令
 
@@ -92,23 +98,38 @@ pacntqq run
 
 ## plugins.json 格式
 
-仓库根目录的 [`plugins.json`](plugins.json) 是内置源：
+默认内置源指向本仓库内的 [`plugins.json`](plugins.json)：
+
+```text
+https://raw.githubusercontent.com/BL-BlueLighting/PacmanNTQQ/main/plugins.json
+```
+
+该索引当前内容：
 
 ```json
 {
-    "pacman-hello": {
-        "Name": "Pacman Hello",
+    "onebotv11": {
+        "Name": "OneBot v11",
         "Version": "1.0.0",
-        "Description": "Example plugin demonstrating the PacmanNTQQ APIs.",
+        "Description": "Expose QQNT to bot frameworks through OneBot v11 HTTP and WebSocket transports.",
         "Author": "PacmanNTQQ",
-        "RepoLink": "./examples/plugins/hello"
+        "RepoLink": "https://github.com/BL-BlueLighting/PacmanNTQQ.git",
+        "Path": "examples/plugins/onebotv11",
+        "Ref": "main"
     }
 }
 ```
 
-正式发布时，`RepoLink` 应指向插件 Git 仓库（如 `https://github.com/you/plugin.git`）。为方便
-开箱演示，内置条目使用仓库内的相对路径；本地非 Git 目录在安装时会自动初始化为 Git 快照。
-可选扩展字段：`Ref`（分支/tag/commit）、`Path`（monorepo 中的子目录）、`Homepage`、`License`。
+`RepoLink` 应指向插件 Git 仓库；`Path` 用于 monorepo 中的子目录，`Ref` 可指定分支/tag/commit。
+本地非 Git 目录在安装时会自动初始化为 Git 快照。可选扩展字段：`Homepage`、`License`。
+
+离线或使用镜像时，可通过环境变量覆盖内置源地址：
+
+```bash
+PACNTQQ_OFFICIAL_INDEX=/path/to/plugins.json pacntqq sync
+```
+
+或者删除内置 `official` 源后，用 `pacntqq source add` 添加自己的索引。
 
 安装规则：
 
@@ -150,7 +171,11 @@ pacntqq search --refresh
         "stripDebugFlags": true
     },
     "sources": [
-        { "id": "official", "name": "PacmanNTQQ Official", "location": "builtin" }
+        {
+            "id": "official",
+            "name": "PacmanNTQQ Official",
+            "location": "https://raw.githubusercontent.com/BL-BlueLighting/PacmanNTQQ/main/plugins.json"
+        }
     ]
 }
 ```
@@ -184,7 +209,27 @@ pacntqq search --refresh
 - `main`/`preload` 必须是 CommonJS，`renderer` 是 ESM。
 - 至少需要一个 `injects` 入口。
 - 依赖关系按拓扑顺序加载；启用插件前必须手动启用其依赖。
-- 完整 API 与示例见 [docs/API.md](docs/API.md) 和 [examples/plugins/hello](examples/plugins/hello)。
+- 完整 API 见 [docs/API.md](docs/API.md)；OneBot v11 插件见
+  [examples/plugins/onebotv11](examples/plugins/onebotv11)。
+
+## OneBot v11 插件
+
+`onebotv11` 在 QQ 设置页添加 **PacmanNTQQ** navtab，页面顶部明确显示 PacmanNTQQ 正在运行，
+并展示 QQ 登录阶段、Bot QQ、传输端点、连接数、事件数等状态。
+
+支持：
+
+- **HTTP 正向**：Bot 框架调用 `POST http://127.0.0.1:3000` OneBot API；
+- **WebSocket 正向**：Bot 框架连接 `ws://127.0.0.1:3001`；
+- **WebSocket 反向**：插件主动连接 Bot 框架并自动重连；
+- **HTTP 反向**：事件 POST 到 Bot 框架，支持 Bearer Key 和 HMAC-SHA1 签名；
+- 统一 **认证 Key**、心跳、生命周期事件，以及常用消息/查询/群管理 API。
+
+设置页中可实时修改认证 Key、Host/Port、反向 URL 和心跳间隔，保存后立即重载网络传输。详细配置、
+支持的动作和限制见 [插件 README](examples/plugins/onebotv11/README.md)。
+
+> 插件实现的是常用 OneBot v11 子集，不是 NapCat 的完整替代品；媒体发送尚未实现。它依赖 QQ
+> wrapper 内部接口，QQ 客户端升级可能导致需要适配。
 
 ## 隔离与“反检测”
 
@@ -275,7 +320,8 @@ npm run test:unit
 npm run dev -- --help
 ```
 
-测试使用伪造的 QQ 目录、mock Electron 和隔离的临时 HOME，不会登录真实 QQ。若系统安装了
+测试使用伪造的 QQ 目录、mock Electron、mock QQ 会话和隔离的临时 HOME，不会登录真实 QQ。
+覆盖 OneBot HTTP/WS 正向/反向传输、认证、HMAC、消息转换、动作分发与设置页 navtab。若系统安装了
 Electron 与 Xvfb，还会在虚拟显示器中运行真实 Electron 注入测试（preload bridge、renderer 插件、
 自定义协议和插件 IPC）；否则该测试自动跳过。原生守卫有独立自测（见 `pacntqq doctor` 与
 `tests/integration/guard.test.ts`）。

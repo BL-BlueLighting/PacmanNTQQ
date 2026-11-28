@@ -57,6 +57,7 @@ PacmanNTQQ **不修改** `/opt/QQ`、`~/.config/QQ` 或系统服务。每次运�
 | `src/runtime/renderer.ts` | 主世界 boot、DOM/CSS/iframe/页面 API、Vue 观察器 |
 | `src/runtime/protocol.ts` | `pacntqq://` 资源服务（loader/plugin 白名单） |
 | `native/guard.c` | `LD_PRELOAD` 读取拦截、阻断和事件日志 |
+| `examples/plugins/onebotv11` | 设置页 navtab、OneBot v11 传输/动作、QQ wrapper 会话适配 |
 
 ## 托管 QQ 安装
 
@@ -257,3 +258,19 @@ TMPDIR=$ROOT/qq-tmp
 - 在安装有 Electron + Xvfb 的环境中，额外用真实 Electron 在虚拟显示器里验证 preload bridge、
   preload/renderer 插件、自定义协议与 IPC；不启动或登录真实 QQ。
 - 原生守卫医生自测在临时 HOME 中运行 `/bin/cat`，验证阻断与事件上报，不读取真实用户文件。
+
+
+## OneBot v11 插件
+
+`examples/plugins/onebotv11` 是内置插件，也是设置页面来源：
+
+- renderer 侧监听 `.setting-tab .nav-bar`/`.setting-main__content`，注入 PacmanNTQQ navtab，
+  展示 PacmanNTQQ、QQ、OneBot 状态，并通过主进程 IPC 读写插件配置；
+- 主进程在 QQ 原始 main 加载之前 hook `process.dlopen`，捕获 QQ 的 `wrapper.node` 会话和
+  `NodeIKernelLoginService`，等待登录后注册消息 listener；
+- `OneBotCore` 管理事件、心跳、生命周期和动作注册表；
+- 四个传输：HTTP 正向 API、WebSocket 正向服务、WebSocket 反向客户端、HTTP 反向 webhook；
+- 认证 Key 统一用于入站 HTTP/WS 与反向连接，反向 HTTP 可附加 HMAC-SHA1。
+
+QQ wrapper 的消息/服务接口是运行时私有接口；适配层使用可选方法和逐个动作的错误隔离，
+QQ 版本变化时可能在 UI 中显示为某传输/动作不可用，而不会让 PacmanNTQQ loader 本身崩溃。

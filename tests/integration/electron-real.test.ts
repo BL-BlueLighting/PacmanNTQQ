@@ -6,6 +6,7 @@ import {
   assertCliOk,
   makeFakeHome,
   makeFakeQQ,
+  examplePluginDir,
   readJson,
   runCli,
   tempDir,
@@ -94,7 +95,7 @@ setTimeout(() => {
 
   beforeAll(() => {
     assertCliOk(runCli(root, ["init", "--qq", fakeQQ.root, "--yes"], { home }), "init");
-    assertCliOk(runCli(root, ["install", "pacman-hello", "--yes"], { home }), "install");
+    assertCliOk(runCli(root, ["install", examplePluginDir, "--yes"], { home }), "install");
     assertCliOk(runCli(root, ["enable", "pacman-hello"], { home }), "enable");
 
     const launcher = [

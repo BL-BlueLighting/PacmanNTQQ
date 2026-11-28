@@ -1,0 +1,14 @@
+{
+    "apiVersion": "1.0",
+    "slug": "onebotv11",
+    "name": "OneBot v11",
+    "version": "1.0.0",
+    "description": "Expose QQNT to bot frameworks through OneBot v11 HTTP and WebSocket transports.",
+    "author": "PacmanNTQQ",
+    "platform": ["linux"],
+    "injects": {
+        "main": "dist/main.cjs",
+        "renderer": "dist/renderer.js"
+    },
+    "permissions": ["network", "qq-internal"]
+}

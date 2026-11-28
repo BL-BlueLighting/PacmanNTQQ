@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PacmanConfig, SourceConfig } from "../shared/types.js";
 import { PacmanError } from "./errors.js";
-import { defaultConfig, type PacmanPaths } from "./paths.js";
+import { defaultConfig, officialIndexLocation, type PacmanPaths } from "./paths.js";
 import { readJsonIfExists, writeJsonAtomic } from "./util.js";
 
 function stringArray(value: unknown, fallback: string[]): string[] {
@@ -52,7 +52,10 @@ export function normalizeConfig(raw: unknown): PacmanConfig {
 
   const uniqueSources = new Map<string, SourceConfig>();
   for (const source of sources) {
-    if (!uniqueSources.has(source.id)) uniqueSources.set(source.id, source);
+    const normalizedSource = source.id === "official" && source.location === "builtin"
+      ? { ...source, location: officialIndexLocation() }
+      : source;
+    if (!uniqueSources.has(normalizedSource.id)) uniqueSources.set(normalizedSource.id, normalizedSource);
   }
   if (!uniqueSources.has("official") && !uniqueSources.size) {
     uniqueSources.set("official", defaults.sources[0]!);

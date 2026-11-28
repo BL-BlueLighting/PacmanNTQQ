@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   HOST_CONFIG_FILE_NAME,
+  OFFICIAL_INDEX_URL,
   PRIVACY_LOCK_FILE_NAME,
   RUNTIME_CONFIG_FILE_NAME,
   SCHEMA_VERSION,
@@ -159,6 +160,10 @@ export function ensureRootLayout(paths: PacmanPaths): void {
   }
 }
 
+export function officialIndexLocation(): string {
+  return process.env.PACNTQQ_OFFICIAL_INDEX?.trim() || OFFICIAL_INDEX_URL;
+}
+
 export function defaultConfig(): PacmanConfig {
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -178,7 +183,7 @@ export function defaultConfig(): PacmanConfig {
       {
         id: "official",
         name: "PacmanNTQQ Official",
-        location: "builtin",
+        location: officialIndexLocation(),
       },
     ],
   };

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const cliBundle = path.join(projectRoot, "dist", "pacntqq.cjs");
-export const examplePluginDir = path.join(projectRoot, "examples", "plugins", "hello");
+export const examplePluginDir = path.join(projectRoot, "tests", "fixtures", "hello-plugin");
 
 export interface CliResult {
   status: number | null;
@@ -85,6 +86,7 @@ export function cliEnv(home: string, extra: NodeJS.ProcessEnv = {}): NodeJS.Proc
     if (key.startsWith("PACNTQQ_") && key !== "PACNTQQ_PACKAGE_ROOT") delete env[key];
   }
   env.PACNTQQ_PACKAGE_ROOT = projectRoot;
+  env.PACNTQQ_OFFICIAL_INDEX = path.join(projectRoot, "tests", "fixtures", "official-index.json");
   return env;
 }
 
@@ -198,4 +200,17 @@ export function readJson<T>(file: string): T {
 
 export function exists(file: string): boolean {
   return fs.existsSync(file);
+}
+
+
+export async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
 }
